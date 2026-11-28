@@ -4,9 +4,10 @@ import { assertEquals } from "jsr:@std/assert@1";
 // Placeholders, in case a test reaches the database client.
 Deno.env.set("SUPABASE_URL", "http://localhost:54321");
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test");
-const { fromReading, parseMessage, validSignature } = await import(
-  "./index.ts"
-);
+const { fromReading, ivorianTenDigits, parseMessage, validSignature } =
+  await import(
+    "./index.ts"
+  );
 
 Deno.test("the amount is the number written with a currency", () => {
   assertEquals(parseMessage("2 taxis, 45 dh").amountCents, 4500);
@@ -86,4 +87,18 @@ Deno.test("only Meta's signature opens the door", async () => {
   assertEquals(await validSignature(body, `sha256=${hex}`), true);
   assertEquals(await validSignature(body + " ", `sha256=${hex}`), false);
   assertEquals(await validSignature(body, null), false);
+});
+
+Deno.test("an old 8-digit Ivorian number gets its operator prefix", () => {
+  // Fictional numbers: Orange 07, MTN 05, Moov 01 (ARTCI plan of 2021).
+  assertEquals(ivorianTenDigits("22507123456"), "2250707123456");
+  assertEquals(ivorianTenDigits("22597123456"), "2250797123456");
+  assertEquals(ivorianTenDigits("22595123456"), "2250595123456");
+  assertEquals(ivorianTenDigits("22504123456"), "2250504123456");
+  assertEquals(ivorianTenDigits("22541123456"), "2250141123456");
+  assertEquals(ivorianTenDigits("22573123456"), "2250173123456");
+  // Already 10 digits, another country, or a fixed line: left as is.
+  assertEquals(ivorianTenDigits("2250595123456"), null);
+  assertEquals(ivorianTenDigits("212612345678"), null);
+  assertEquals(ivorianTenDigits("22520123456"), null);
 });
