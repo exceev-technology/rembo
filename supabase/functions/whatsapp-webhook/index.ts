@@ -134,27 +134,63 @@ const today = () =>
 
 // --- WhatsApp Cloud API -----------------------------------------------------
 
+// Côte d'Ivoire went from 8 to 10 digits in 2021: an operator prefix was
+// put before the old number. WhatsApp accounts created before still send
+// their old form (225 + 8 digits), while the test number's list of allowed
+// recipients holds the new one. The prefix follows from the first two old
+// digits (ARTCI numbering plan); null when the number is not such a one.
+const CI_PREFIX: [string, RegExp][] = [
+  ["07", /^(0[789]|[4-8][789]|9[78])/], // Orange
+  ["05", /^(0[456]|[4-9][456])/], // MTN
+  ["01", /^(0[123]|[457][0-3])/], // Moov
+];
+
+export function ivorianTenDigits(waId: string): string | null {
+  const old = /^225(\d{8})$/.exec(waId)?.[1];
+  if (!old) return null;
+  const prefix = CI_PREFIX.find(([, re]) => re.test(old))?.[0];
+  return prefix ? `225${prefix}${old}` : null;
+}
+
+async function send(to: string, body: string) {
+  return await fetch(
+    `${GRAPH}/${env("WHATSAPP_PHONE_NUMBER_ID")}/messages`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env("WHATSAPP_TOKEN")}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        to,
+        type: "text",
+        text: { body },
+      }),
+    },
+  );
+}
+
 // Best effort: a reply that cannot be sent is logged and never fails the
 // handling, whose writes in the database are already done.
 async function reply(to: string, body: string) {
   try {
-    const res = await fetch(
-      `${GRAPH}/${env("WHATSAPP_PHONE_NUMBER_ID")}/messages`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${env("WHATSAPP_TOKEN")}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          messaging_product: "whatsapp",
-          to,
-          type: "text",
-          text: { body },
-        }),
-      },
-    );
-    if (!res.ok) console.error("reply failed", res.status, await res.text());
+    let res = await send(to, body);
+    if (!res.ok) {
+      const error = await res.text();
+      // 131030 (recipient not allowed) only happens while the number is in
+      // test mode: an Ivorian number allowed in its 10-digit form is tried
+      // once more in that form.
+      const tenDigits = error.includes("131030") ? ivorianTenDigits(to) : null;
+      if (!tenDigits) {
+        console.error("reply failed", res.status, error);
+        return;
+      }
+      res = await send(tenDigits, body);
+      if (!res.ok) {
+        console.error("reply failed", res.status, await res.text());
+      }
+    }
   } catch (e) {
     console.error("reply failed", e);
   }
