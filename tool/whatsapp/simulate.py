@@ -16,6 +16,7 @@ The function reaches this server at host.docker.internal:8765 (see
 local.env). Options: --from 212600000003, --url, --secret, --wait 8.
 """
 import argparse
+import base64
 import hashlib
 import hmac
 import json
@@ -77,8 +78,12 @@ class FakeMeta(BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length", 0))
         body = self.rfile.read(length)
         if self.path.endswith("/messages"):
-            replies.append(json.loads(body)["text"]["body"])
+            reply = json.loads(body)
+            replies.append(reply["text"]["body"] if reply["type"] == "text"
+                           else "(note vocale)")
             return self._json({"messages": [{"id": "wamid.reply"}]})
+        if self.path.endswith("/media"):
+            return self._json({"id": "media-reply"})
         if self.path.endswith("/chat/completions"):
             # A receipt engine that reads the bench receipt r01.
             reading = {"readable": True, "supplier": "Café Atlas",
@@ -87,7 +92,12 @@ class FakeMeta(BaseHTTPRequestHandler):
                        "currency": "MAD"}
             return self._json({"choices": [{"message": {"content": json.dumps(reading)}}]})
         if self.path.endswith(":generateContent"):
-            # Gemini's own API, as used for voice notes.
+            # Gemini's own API: says a reply (one second of silence)...
+            if b"responseModalities" in body:
+                return self._json({"candidates": [{"content": {"parts": [
+                    {"inlineData": {"mimeType": "audio/L16;rate=24000",
+                                    "data": base64.b64encode(bytes(48000)).decode()}}]}}]})
+            # ... or writes down a voice note.
             return self._json({"candidates": [{"content": {"parts": [
                 {"text": "Taxi 30 dirhams client Atlas"}]}}]})
         if self.path.endswith("/audio/transcriptions"):

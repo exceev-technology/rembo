@@ -60,7 +60,10 @@ Deno.test("a voice note goes to Gemini inline, with the key in a header", async 
       new Uint8Array([1, 2, 3]),
       "audio/ogg",
     );
-    assertEquals(text, "Taxi 30 dirhams client Atlas");
+    assertEquals(text, {
+      text: "Taxi 30 dirhams client Atlas",
+      language: "fr",
+    });
     assertEquals(
       seen[0].url,
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",

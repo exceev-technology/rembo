@@ -107,6 +107,9 @@ Une seule clé, dans les règles : ne pas multiplier les projets pour contourner
 Pour la lecture d’un ticket, le serveur abandonne après 14 s et l’appli après 16 s : le formulaire s’ouvre alors avec ce que le téléphone a lu. Personne n’attend plus longtemps.
 Les photos passent par la porte compatible OpenAI de Gemini (`…/v1beta/openai`) ; les notes vocales par son API d’origine (`…/v1beta`, audio OGG de WhatsApp envoyé tel quel). `RECEIPT_MODEL` et `TRANSCRIBE_MODEL` : le modèle Flash proposé par AI Studio au moment du déploiement.
 
+- **Réponse vocale** : à une note vocale, REMBO répond par un texte **et** une note vocale, en français si la personne parle français, en arabe si elle parle darija ou arabe. Activée par `SPEECH_MODEL` (un modèle Gemini de synthèse vocale, ex. `gemini-3.8-flash-tts`), avec l’adresse et la clé de `TRANSCRIBE_*` ; `SPEECH_FALLBACK_MODEL` et `SPEECH_VOICE` sont facultatifs. Sans ce secret, ou si la voix échoue, le texte part seul.
+- **Une seule question à la fois** : REMBO demande ce qui manque (montant, objet, catégorie), puis relit la dépense. « Oui », écrit ou dit, n’envoie que ce qui vient d’être relu.
+- **Limite** : photos et notes vocales comptent dans les lectures du jour de la personne (`RECEIPT_DAILY_LIMIT`, 40 par défaut, partagées avec l’application).
 - **Note vocale** (darija, français) : gardée, écoutable dans l’application, **transcrite** (Gemini, ou Whisper) puis comprise comme un texte. Autres moteurs possibles :
 
 | Choix | Secrets |
