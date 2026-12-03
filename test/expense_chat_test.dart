@@ -53,6 +53,7 @@ void main() {
           child: const MaterialApp(home: ExpenseChatScreen()),
         ),
       );
+      await tester.pumpAndSettle();
 
       Future<void> send(String message) async {
         await tester.enterText(find.byType(TextField), message);

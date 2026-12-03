@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'backend.dart';
+import 'chat_history.dart';
 import 'models.dart';
 
 /// What the activity tab shows, derived from the status history.
@@ -18,8 +19,9 @@ class ActivityItem {
 /// Session and data shared by every screen. Screens read it through
 /// [AppScope] and never talk to the backend directly.
 class AppState extends ChangeNotifier {
-  AppState(this.backend);
+  AppState(this.backend, {ChatHistory? chat}) : chat = chat ?? ChatHistory();
   final RemboBackend backend;
+  final ChatHistory chat;
 
   AppUser? user;
   List<Expense> expenses = const [];
@@ -63,6 +65,10 @@ class AppState extends ChangeNotifier {
 
   bool get isDemo => backend.isDemo;
   bool get isLocal => backend.isLocal;
+  String? get chatAccount {
+    final account = user;
+    return account == null ? null : '${account.id}:${account.companyId ?? ''}';
+  }
 
   Future<Map<String, dynamic>> expenseChat(Map<String, Object?> request) =>
       backend.expenseChat(request);
@@ -165,6 +171,7 @@ class AppState extends ChangeNotifier {
   Future<void> signOut() async {
     await backend.signOut();
     user = null;
+    chat.reset();
     invitation = null;
     expenses = const [];
     members = const [];
@@ -179,6 +186,12 @@ class AppState extends ChangeNotifier {
     _readUntil = null;
     _readUntilOf = null;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    chat.dispose();
+    super.dispose();
   }
 
   String _readKey(String userId) => 'rembo.activity.read_until.$userId';

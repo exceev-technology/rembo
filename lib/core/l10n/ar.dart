@@ -4,6 +4,15 @@
 library;
 
 const arabic = <String, String>{
+  'Ouvrir le chat REMBO': 'فتح محادثة ريمبو',
+  'Fermer le chat': 'إغلاق المحادثة',
+  'Historique des conversations': 'سجل المحادثات',
+  'Nouvelle conversation': 'محادثة جديدة',
+  'Comment puis-je vous aider ?': 'كيف يمكنني مساعدتك؟',
+  'Quel est le délai de déclaration ?': 'ما هو أجل التصريح؟',
+  'Où en sont mes dépenses ?': 'ما حالة مصاريفي؟',
+  'L’historique ne peut pas être enregistré sur cet appareil.':
+      'تعذر حفظ السجل على هذا الجهاز.',
   'Écouter la réponse': 'الاستماع إلى الرد',
   'Impossible de lire la réponse vocale.': 'تعذر تشغيل الرد الصوتي.',
   'La transcription audio n’est pas activée.': 'النسخ الصوتي غير مفعّل.',

@@ -6,11 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/data/app_state.dart';
+import '../../core/data/chat_history.dart';
 import '../../core/widgets/rembo_widgets.dart';
 import '../expenses/expense_form_screen.dart';
 
 class ExpenseChatScreen extends StatefulWidget {
-  const ExpenseChatScreen({super.key});
+  const ExpenseChatScreen({super.key, this.panel = false});
+
+  final bool panel;
 
   @override
   State<ExpenseChatScreen> createState() => _ExpenseChatScreenState();
@@ -19,12 +22,10 @@ class ExpenseChatScreen extends StatefulWidget {
 class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
-  final _turns = <Map<String, String>>[];
-  final _voices = <int, String>{};
+  ChatHistory? _history;
+  String? _account;
   static const _player = MethodChannel('rembo/chat_audio');
   bool _played = false;
-  Map<String, dynamic>? _draft;
-  bool _busy = false;
   String? _error;
 
   static const _audioTypes = {
@@ -39,7 +40,40 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
   };
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final state = AppScope.of(context);
+    final account = state.chatAccount;
+    if (_history == state.chat && _account == account) return;
+    _history?.removeListener(_changed);
+    _history = state.chat..addListener(_changed);
+    _account = account;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && account != null && state.chatAccount == account) {
+        unawaited(
+          state.chat.open(account, persist: !state.isDemo).then((_) {
+            if (mounted && state.chatAccount == account) _scrollToLatest();
+          }),
+        );
+      }
+    });
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  void _scrollToLatest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    _history?.removeListener(_changed);
     if (_played) unawaited(_stopPlayback());
     _input.dispose();
     _scroll.dispose();
@@ -67,20 +101,27 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
 
   Future<void> _send({bool audio = false}) async {
     final message = _input.text.trim();
-    if (_busy || (!audio && message.isEmpty)) return;
     final state = AppScope.read(context);
-    final userId = state.user?.id;
+    final history = state.chat;
+    final thread = history.active;
+    final account = state.chatAccount;
+    if (!history.ready ||
+        thread == null ||
+        thread.busy ||
+        !history.belongsTo(account) ||
+        (!audio && message.isEmpty)) {
+      return;
+    }
     final language = Localizations.localeOf(context).languageCode;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+    setState(() => _error = null);
+    history.begin(thread);
     try {
+      final turns = thread.turns;
       final request = <String, Object?>{
-        'history': _turns.length > 12
-            ? _turns.sublist(_turns.length - 12)
-            : _turns,
-        'draft': _draft,
+        'history': turns.length > 12
+            ? turns.sublist(turns.length - 12)
+            : List.of(turns),
+        'draft': thread.draft,
         'language': language,
       };
       if (audio) {
@@ -99,39 +140,38 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
       } else {
         request['message'] = message;
       }
+      if (state.chatAccount != account) return;
       final reply = await state.expenseChat(request);
-      if (!mounted || state.user?.id != userId) return;
+      if (state.chatAccount != account) return;
       String answer = reply['reply'] as String? ?? '';
       if (reply['lookup'] case final Map<String, dynamic> lookup) {
         await state.refresh();
-        if (!mounted || state.user?.id != userId) return;
+        if (state.chatAccount != account) return;
         answer = state.loadError == null
             ? _lookup(state, lookup)
             : tr('Impossible de charger les données de REMBO.');
       }
-      setState(() {
+      history.append(
+        thread,
+        message: reply['message'] as String? ?? message,
+        reply: answer,
+        draft: reply['draft'] as Map<String, dynamic>?,
+        voice: reply['voice'] as String?,
+      );
+      if (mounted && identical(history.active, thread)) {
         if (!audio && _input.text.trim() == message) _input.clear();
-        _turns.add({
-          'author': 'person',
-          'body': reply['message'] as String? ?? message,
-        });
-        _turns.add({'author': 'rembo', 'body': answer});
-        if (reply['voice'] case final String voice when voice.isNotEmpty) {
-          _voices[_turns.length - 1] = voice;
-        }
-        _draft = reply['draft'] as Map<String, dynamic>?;
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _scroll.hasClients) {
-          _scroll.jumpTo(_scroll.position.maxScrollExtent);
-        }
-      });
+        _scrollToLatest();
+      }
     } on RemboException catch (error) {
-      if (mounted) setState(() => _error = tr(error.message));
+      if (mounted && identical(history.active, thread)) {
+        setState(() => _error = tr(error.message));
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = tr('Assistant indisponible'));
+      if (mounted && identical(history.active, thread)) {
+        setState(() => _error = tr('Assistant indisponible'));
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      history.end(thread);
     }
   }
 
@@ -183,7 +223,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
   }
 
   void _review(AppState state) {
-    final data = _draft;
+    final data = state.chat.active?.draft;
     final user = state.user;
     if (user == null || data == null || !state.canDeclare) return;
     ExpenseFormScreen.open(
@@ -202,79 +242,137 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
     );
   }
 
+  void _switchThread(VoidCallback switchThread) {
+    FocusScope.of(context).unfocus();
+    _input.clear();
+    setState(() => _error = null);
+    switchThread();
+    _scrollToLatest();
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
+    final history = state.chat;
+    final thread = history.active;
+    final sameAccount = history.belongsTo(state.chatAccount);
+    final List<Map<String, String>> turns = sameAccount && history.ready
+        ? thread?.turns ?? const []
+        : const [];
+    final busy = thread?.busy ?? false;
+    final canSend = sameAccount && history.ready && !busy;
     return Scaffold(
-      appBar: AppBar(title: const Text('REMBO')),
+      backgroundColor: RemboColors.background,
+      appBar: AppBar(
+        backgroundColor: RemboColors.card,
+        title: const Text('REMBO', style: RemboText.subtitle),
+        leading: widget.panel
+            ? IconButton(
+                tooltip: tr('Fermer le chat'),
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () => Navigator.of(context).pop(),
+              )
+            : null,
+        actions: [
+          PopupMenuButton<ChatThread>(
+            tooltip: tr('Historique des conversations'),
+            icon: const Icon(Icons.history_rounded),
+            enabled: sameAccount && history.threads.isNotEmpty,
+            onSelected: (item) => _switchThread(() => history.select(item)),
+            itemBuilder: (_) => [
+              for (final item in history.threads)
+                PopupMenuItem(
+                  value: item,
+                  child: Text(
+                    item.title ?? tr('Nouvelle conversation'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: identical(item, thread)
+                        ? const TextStyle(fontWeight: FontWeight.bold)
+                        : null,
+                  ),
+                ),
+            ],
+          ),
+          IconButton(
+            tooltip: tr('Nouvelle conversation'),
+            icon: const Icon(Icons.edit_square),
+            onPressed: !sameAccount || !history.ready || turns.isEmpty
+                ? null
+                : () => _switchThread(history.start),
+          ),
+        ],
+      ),
       body: SafeArea(
+        top: false,
         child: Column(
           children: [
             Expanded(
-              child: ListView(
+              child: ListView.separated(
                 controller: _scroll,
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (_turns.isEmpty)
-                    Text(
-                      tr(
-                        'Décrivez une dépense ou posez une question sur vos remboursements.',
-                      ),
-                    ),
-                  for (final (index, turn) in _turns.indexed)
-                    Align(
-                      alignment: turn['author'] == 'person'
-                          ? AlignmentDirectional.centerEnd
-                          : AlignmentDirectional.centerStart,
-                      child: Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(turn['body']!),
-                              if (_voices[index] case final String voice)
-                                TextButton.icon(
-                                  onPressed: () => _play(voice),
-                                  icon: const Icon(Icons.play_arrow_rounded),
-                                  label: Text(tr('Écouter la réponse')),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+                itemCount: turns.isEmpty ? 1 : turns.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 12),
+                itemBuilder: (context, index) {
+                  if (turns.isEmpty) {
+                    return _ChatWelcome(
+                      onPrompt: canSend
+                          ? (prompt) {
+                              _input.text = prompt;
+                              unawaited(_send());
+                            }
+                          : null,
+                    );
+                  }
+                  final turn = turns[index];
+                  final voice = thread?.voices[index];
+                  return _MessageBubble(
+                    person: turn['author'] == 'person',
+                    body: turn['body']!,
+                    onPlay: voice == null ? null : () => _play(voice),
+                  );
+                },
               ),
             ),
-            if (_error != null)
+            if (sameAccount && (history.storageFailed || _error != null))
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Text(
-                  _error!,
+                  _error ??
+                      tr(
+                        'L’historique ne peut pas être enregistré sur cet appareil.',
+                      ),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            if (_busy) const LinearProgressIndicator(),
-            if (_draft != null && state.canDeclare)
-              TextButton.icon(
-                onPressed: _busy ? null : () => _review(state),
-                icon: const Icon(Icons.edit_note),
-                label: Text(tr('Vérifier la dépense')),
+            if (busy || !history.ready) const LinearProgressIndicator(),
+            if (sameAccount && thread?.draft != null && state.canDeclare)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                decoration: BoxDecoration(
+                  color: RemboColors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: TextButton.icon(
+                  onPressed: busy ? null : () => _review(state),
+                  icon: const Icon(Icons.edit_note_rounded),
+                  label: Text(tr('Vérifier la dépense')),
+                ),
               ),
             Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
               child: Row(
                 children: [
                   IconButton(
-                    onPressed: _busy ? null : () => _send(audio: true),
+                    onPressed: canSend ? () => _send(audio: true) : null,
                     tooltip: tr('Joindre un audio'),
-                    icon: const Icon(Icons.attach_file),
+                    icon: const Icon(Icons.attach_file_rounded),
                   ),
                   Expanded(
                     child: TextField(
                       controller: _input,
-                      enabled: !_busy,
+                      enabled: canSend,
                       maxLines: 3,
                       minLines: 1,
                       decoration: InputDecoration(
@@ -282,10 +380,11 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
                       ),
                     ),
                   ),
-                  IconButton(
-                    onPressed: _busy ? null : () => _send(),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    onPressed: canSend ? () => _send() : null,
                     tooltip: tr('Envoyer'),
-                    icon: const Icon(Icons.send_outlined),
+                    icon: const Icon(Icons.arrow_upward_rounded),
                   ),
                 ],
               ),
@@ -295,4 +394,111 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
       ),
     );
   }
+}
+
+class _ChatWelcome extends StatelessWidget {
+  const _ChatWelcome({required this.onPrompt});
+  final ValueChanged<String>? onPrompt;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 20),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const CircleAvatar(
+          backgroundColor: RemboColors.surface,
+          foregroundColor: RemboColors.indigo,
+          child: Icon(Icons.auto_awesome_rounded),
+        ),
+        const SizedBox(height: 12),
+        Text(tr('Comment puis-je vous aider ?'), style: RemboText.subtitle),
+        const SizedBox(height: 6),
+        Text(
+          tr(
+            'Décrivez une dépense ou posez une question sur vos remboursements.',
+          ),
+          style: RemboText.body,
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final prompt in [
+              tr('Quel est le délai de déclaration ?'),
+              tr('Où en sont mes dépenses ?'),
+            ])
+              ActionChip(
+                label: Text(prompt),
+                onPressed: onPrompt == null ? null : () => onPrompt!(prompt),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
+class _MessageBubble extends StatelessWidget {
+  const _MessageBubble({
+    required this.person,
+    required this.body,
+    required this.onPlay,
+  });
+
+  final bool person;
+  final String body;
+  final VoidCallback? onPlay;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: person
+        ? AlignmentDirectional.centerEnd
+        : AlignmentDirectional.centerStart,
+    child: FractionallySizedBox(
+      widthFactor: .88,
+      alignment: person
+          ? AlignmentDirectional.centerEnd
+          : AlignmentDirectional.centerStart,
+      child: Align(
+        alignment: person
+            ? AlignmentDirectional.centerEnd
+            : AlignmentDirectional.centerStart,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: person ? RemboColors.indigo : RemboColors.card,
+            border: person ? null : Border.all(color: RemboColors.border),
+            borderRadius: BorderRadiusDirectional.only(
+              topStart: const Radius.circular(18),
+              topEnd: const Radius.circular(18),
+              bottomStart: Radius.circular(person ? 18 : 5),
+              bottomEnd: Radius.circular(person ? 5 : 18),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  body,
+                  style: RemboText.body.copyWith(
+                    color: person ? Colors.white : RemboColors.ink,
+                  ),
+                ),
+                if (onPlay != null)
+                  TextButton.icon(
+                    onPressed: onPlay,
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: Text(tr('Écouter la réponse')),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
