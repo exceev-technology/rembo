@@ -174,7 +174,10 @@ class World {
   }
 
   get last() {
-    return this.texts.at(-1) ?? "";
+    return String(
+      this.turns.filter((turn) => turn.author === "rembo").at(-1)?.body ??
+        this.texts.at(-1) ?? "",
+    );
   }
 }
 
@@ -200,6 +203,7 @@ it("a voice note gets a short title and a voice reply", async () => {
   assertStringIncludes(w.last, "Taxi · 50,00 MAD · Transport");
   assertStringIncludes(w.said[0], "50 dirhams");
   assertEquals(w.notes, [{ id: "up-1", voice: true }]);
+  assertEquals(w.texts, []);
   assertEquals(new TextDecoder().decode(w.uploaded[0].slice(0, 4)), "OggS");
 });
 

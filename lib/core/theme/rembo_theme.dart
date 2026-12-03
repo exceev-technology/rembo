@@ -25,6 +25,24 @@ abstract final class RemboTheme {
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      switchTheme: SwitchThemeData(
+        thumbIcon: WidgetStateProperty.resolveWith((states) => Icon(
+          states.contains(WidgetState.selected)
+              ? Icons.check_rounded
+              : Icons.close_rounded,
+          size: 16,
+        )),
+        thumbColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected)
+                ? Colors.white
+                : RemboColors.indigo),
+        trackColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected)
+                ? RemboColors.indigo
+                : RemboColors.surface),
+        trackOutlineColor: const WidgetStatePropertyAll(RemboColors.indigo),
+        trackOutlineWidth: const WidgetStatePropertyAll(2),
+      ),
       scaffoldBackgroundColor: RemboColors.background,
       fontFamily: RemboFonts.body,
       pageTransitionsTheme: PageTransitionsTheme(

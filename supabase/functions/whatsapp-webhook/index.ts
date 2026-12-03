@@ -224,11 +224,10 @@ async function deliver(to: string, content: Record<string, unknown>) {
 const reply = (to: string, body: string) =>
   deliver(to, { type: "text", text: { body } });
 
-/** Says the reply in a voice note, after its text. Best effort: without
- * voice, the person still has the text. */
-async function speak(to: string, text: string) {
+/** Sends a voice note when speech generation and Meta delivery succeed. */
+async function speak(to: string, text: string): Promise<boolean> {
   const e = speechEngine();
-  if (!e) return;
+  if (!e) return false;
   try {
     const pcm = await patiently(e, (x) => say(x, text), 800, 20_000);
     const note = await toVoiceNote(pcm);
@@ -247,9 +246,10 @@ async function speak(to: string, text: string) {
     );
     if (!res.ok) throw new Error(`media ${res.status} ${await res.text()}`);
     const { id } = await res.json();
-    await deliver(to, { type: "audio", audio: { id, voice: true } });
+    return await deliver(to, { type: "audio", audio: { id, voice: true } });
   } catch (error) {
     console.error("voice reply", error);
+    return false;
   }
 }
 
@@ -457,9 +457,9 @@ type Talk = { owner: Owner; to: string; lang: Lang; voice: boolean };
  * conversation. A reply that did not leave is not tied to the draft: the
  * person cannot have agreed with what they never received. */
 async function answerTo(t: Talk, s: Say, expenseId: string | null = null) {
-  const sent = await reply(t.to, s.text);
+  const voiced = t.voice && await speak(t.to, s.spoken);
+  const sent = voiced || await reply(t.to, s.text);
   await remember(t.owner, "rembo", s.text, sent ? expenseId : null);
-  if (t.voice) await speak(t.to, s.spoken);
 }
 
 /** The person's WhatsApp draft of the last 24 hours, if any. */
@@ -536,8 +536,9 @@ export async function handle(message: any) {
     console.error("webhook error", message?.id, e);
     const fr = phrase("failed", "fr").text;
     const ar = phrase("failed", "ar").text;
-    await reply(message.from, `${fr}\n${ar}`);
-    if (message.type === "audio") await speak(message.from, `${fr} ${ar}`);
+    if (message.type !== "audio" || !await speak(message.from, `${fr} ${ar}`)) {
+      await reply(message.from, `${fr}\n${ar}`);
+    }
   }
 }
 
