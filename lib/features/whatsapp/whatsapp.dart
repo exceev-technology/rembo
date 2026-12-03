@@ -25,6 +25,41 @@ Future<bool> _open(String url) async {
   }
 }
 
+/// From the expense capture: link once, then open the company conversation.
+Future<void> openWhatsAppForExpense(
+  BuildContext context, {
+  String number = remboWhatsAppNumber,
+  Future<bool> Function(String) open = _open,
+}) async {
+  final state = AppScope.read(context);
+  final userId = state.user?.id;
+  if (number.isNotEmpty && !state.isDemo && state.user?.whatsappPhone == null) {
+    try {
+      await state.checkWhatsAppLink();
+    } on RemboException {
+      if (context.mounted) {
+        showRemboSnackBar(
+          context,
+          tr('Impossible de vérifier la liaison WhatsApp.'),
+        );
+      }
+      return;
+    }
+  }
+  if (!context.mounted || state.user?.id != userId) return;
+  if (number.isEmpty || state.user?.whatsappPhone?.isNotEmpty != true) {
+    return showWhatsAppSheet(context);
+  }
+  final ok = await open(Uri.https('wa.me', '/$number').toString());
+  if (!ok && context.mounted) {
+    showRemboSnackBar(
+      context,
+      tr('WhatsApp n’a pas pu être ouvert.'),
+      tone: MessageTone.error,
+    );
+  }
+}
+
 /// Explains the WhatsApp channel and lets the person link their number.
 Future<void> showWhatsAppSheet(BuildContext context) => showRemboSheet<void>(
   context,

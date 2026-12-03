@@ -1,0 +1,83 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rembo/core/data/app_state.dart';
+import 'package:rembo/core/data/local_backend.dart';
+import 'package:rembo/features/chat/expense_chat_screen.dart';
+import 'package:rembo/features/expenses/expense_form_screen.dart';
+
+class _ChatBackend extends DemoBackend {
+  _ChatBackend() : super(latency: Duration.zero);
+
+  Map<String, Object?>? lastRequest;
+
+  @override
+  Future<Map<String, dynamic>> expenseChat(Map<String, Object?> request) async {
+    lastRequest = request;
+    final message = request['message'];
+    if (message == 'Quel est le délai ?') {
+      return {
+        'message': message,
+        'draft': request['draft'],
+        'lookup': <String, dynamic>{'kind': 'policy', 'query': ''},
+      };
+    }
+    return {
+      'message': message,
+      'reply': 'Le taxi est prêt à être relu.',
+      'draft': <String, dynamic>{
+        'id': '5d8356bf-45d7-4de9-b4ab-2837baf61f01',
+        'supplier': 'Taxi',
+        'amountCents': 6000,
+        'category': 'Transport',
+        'project': 'Atlas',
+      },
+    };
+  }
+}
+
+void main() {
+  testWidgets(
+    'chat keeps the proposal during a policy question and opens review',
+    (tester) async {
+      final backend = _ChatBackend();
+      final state = AppState(backend);
+      addTearDown(state.dispose);
+      await tester.runAsync(() => state.signIn(DemoBackend.marius.email, 'x'));
+      final before = state.mine.length;
+
+      await tester.pumpWidget(
+        AppScope(
+          state: state,
+          child: const MaterialApp(home: ExpenseChatScreen()),
+        ),
+      );
+
+      Future<void> send(String message) async {
+        await tester.enterText(find.byType(TextField), message);
+        await tester.tap(find.byTooltip('Envoyer'));
+        await tester.pumpAndSettle();
+      }
+
+      await send('Taxi pour Atlas, 60 DH');
+      expect(find.text('Le taxi est prêt à être relu.'), findsOneWidget);
+      expect(state.mine, hasLength(before));
+
+      await send('Quel est le délai ?');
+      expect(
+        find.textContaining('Délai de déclaration : 60 jours'),
+        findsOneWidget,
+      );
+      expect(backend.lastRequest?['history'], isNotEmpty);
+
+      await tester.tap(find.text('Vérifier la dépense'));
+      await tester.pumpAndSettle();
+      final form = tester.widget<ExpenseFormScreen>(
+        find.byType(ExpenseFormScreen),
+      );
+      expect(form.initialDraft?.supplier, 'Taxi');
+      expect(form.initialDraft?.amountCents, 6000);
+      expect(form.initialDraft?.project, 'Atlas');
+      expect(state.mine, hasLength(before));
+    },
+  );
+}

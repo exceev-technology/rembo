@@ -59,13 +59,28 @@ const ASK: Record<Lang, Record<"amount" | "supplier" | "category", string>> = {
   },
 };
 
+function summaryRows(d: Draft, lang: Lang, spoken = false): string[] {
+  const labels = lang === "ar"
+    ? ["المورد", "المبلغ", "الفئة", "المشروع أو العميل", "السبب"]
+    : ["Fournisseur", "Montant", "Catégorie", "Projet ou client", "Motif"];
+  const fill = lang === "ar" ? "يحتاج إلى إكمال" : "À compléter";
+  const unset = lang === "ar" ? "غير محدد" : "Non renseigné";
+  const amount = d.amountCents > 0
+    ? spoken ? spokenAmount(d.amountCents, lang) : mad(d.amountCents)
+    : fill;
+  const values = [
+    d.supplier || fill,
+    amount,
+    d.category ? category(d.category, lang) : fill,
+    d.project || unset,
+  ];
+  if (d.reason && d.reason !== d.supplier) values.push(d.reason);
+  const separator = lang === "ar" ? ": " : " : ";
+  return values.map((value, i) => `${labels[i]}${separator}${value}`);
+}
+
 export const summary = (d: Draft, lang: Lang) =>
-  [
-    d.supplier,
-    d.amountCents > 0 ? mad(d.amountCents) : "",
-    d.category ? category(d.category, lang) : "",
-    d.project,
-  ].filter(Boolean).join(" · ");
+  summaryRows(d, lang).map((row) => `• ${row}`).join("\n");
 
 const lines = (...parts: string[]) => parts.filter(Boolean).join("\n");
 
@@ -75,23 +90,29 @@ export function nextStep(
   lang: Lang,
   before = "",
   clarification?: Clarification,
+  channel: "whatsapp" | "app" = "whatsapp",
 ): Say {
   const what = missing(d);
-  const said = [
-    d.supplier,
-    d.amountCents > 0 ? spokenAmount(d.amountCents, lang) : "",
-    d.project,
-  ].filter(Boolean).join(lang === "ar" ? "، " : ", ");
+  const said = summaryRows(d, lang, true).join(". ");
   const question = what
     ? clarification?.field === what && langOf(clarification.text) === lang
       ? clarification.text
       : ASK[lang][what]
+    : channel === "app"
+    ? lang === "ar"
+      ? "راجع تفاصيل المصروف في الاستمارة."
+      : "Vérifiez les détails de la dépense dans le formulaire."
     : lang === "ar"
     ? "هل هذا صحيح؟ قل «نعم» للتأكيد، أو قل ما يجب تصحيحه."
     : "C’est bien ça ? Répondez « oui » pour confirmer, ou dites ce qu’il faut corriger.";
+  const inApp = what && channel === "whatsapp"
+    ? lang === "ar"
+      ? "يمكنك أيضًا إكمال المسودة من الصفحة الرئيسية في تطبيق ريمبو."
+      : "Vous pouvez aussi compléter le brouillon depuis l’accueil de REMBO."
+    : "";
   return {
-    text: lines(before, summary(d, lang), question),
-    spoken: lines(before, said ? `${said}.` : "", question),
+    text: lines(before, summary(d, lang), question, inApp),
+    spoken: lines(before, `${said}.`, question, inApp),
   };
 }
 
@@ -205,7 +226,7 @@ export function cancelled(d: Draft, lang: Lang): Say {
     d.amountCents > 0 ? spokenAmount(d.amountCents, lang) : "",
   ].filter(Boolean).join(", ");
   return {
-    text: `${word} : ${summary(d, lang)}.`,
+    text: lines(`${word}.`, summary(d, lang)),
     spoken: `${word} : ${said}.`,
   };
 }

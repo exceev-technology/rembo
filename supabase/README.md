@@ -178,3 +178,24 @@ Le service d’envoi intégré de Supabase n’envoie que quelques e-mails par h
    - *Emails* → *Templates* : « Confirm signup » et « Reset password », coller `supabase/templates/confirmation.html` et `recovery.html` (sujets dans `config.toml`).
    - *Sign In / Providers* → *Email* : longueur du code (Email OTP length) à 6.
    - *Rate Limits* : e-mails par heure, par exemple 30.
+
+### Assistant de dépenses dans l’application
+
+L’écran Assistant dépenses propose un brouillon à relire dans le formulaire
+existant. Il peut aussi afficher les règles de remboursement configurées et
+l’état des dépenses de la personne connectée. Le fil de chat vit dans l’écran
+pendant cette première version.
+
+Déployer `expense-chat` et configurer `CHAT_API_URL`, `CHAT_API_KEY` et
+`CHAT_MODEL` comme pour le lecteur. Sur un projet de démonstration uniquement,
+`CHAT_USE_RECEIPT_ENGINE=true` permet de réutiliser le moteur configuré.
+L’assistant partage le quota de lectures serveur associé au compte.
+
+Pour joindre un audio au chat, configurer un moteur Whisper via
+`CHAT_TRANSCRIBE_API_URL`, `CHAT_TRANSCRIBE_MODEL` et
+`CHAT_TRANSCRIBE_API_KEY`. Par exemple, pour des données fictives, utiliser
+`https://api.groq.com/openai/v1`, le modèle `whisper-large-v3` et
+`CHAT_TRANSCRIBE_SHARED_ENGINE=fictitious-data-only`. Définir les clés dans
+les secrets Supabase. Le moteur Whisper transcrit l’audio. L’écran du chat
+affiche la réponse en texte, tandis que le webhook WhatsApp garde son propre
+parcours de réponse vocale.

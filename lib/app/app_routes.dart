@@ -9,6 +9,7 @@ abstract final class AppRoutes {
   static const forgotPassword = '/mot-de-passe-oublie';
   static const collaborator = '/collaborateur';
   static const capture = '/depenses/capture';
+  static const expenseChat = '/assistant';
   static const review = '/depenses/verification';
   static const manager = '/responsable';
   static const accountant = '/comptable';

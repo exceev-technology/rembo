@@ -63,6 +63,9 @@ class AppState extends ChangeNotifier {
 
   bool get isDemo => backend.isDemo;
   bool get isLocal => backend.isLocal;
+
+  Future<Map<String, dynamic>> expenseChat(Map<String, Object?> request) =>
+      backend.expenseChat(request);
   UserRole get role => user?.role ?? UserRole.employee;
 
   /// Finds the session again. With [wait] false it returns as soon as the
@@ -386,7 +389,10 @@ class AppState extends ChangeNotifier {
 
   /// Reads the person again, to see a number linked from WhatsApp.
   Future<void> checkWhatsAppLink() async {
-    user = await backend.restoreSession() ?? user;
+    final previous = user?.id;
+    final refreshed = await backend.restoreSession();
+    if (user?.id != previous || refreshed?.id != previous) return;
+    user = refreshed ?? user;
     notifyListeners();
   }
 

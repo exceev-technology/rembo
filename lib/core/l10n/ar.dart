@@ -4,6 +4,31 @@
 library;
 
 const arabic = <String, String>{
+  'Assistant dépenses': 'مساعد المصاريف',
+  'Assistant indisponible': 'المساعد غير متاح',
+  'Impossible de vérifier la liaison WhatsApp.': 'تعذر التحقق من ربط واتساب.',
+  'La transcription Whisper n’est pas activée.':
+      'النسخ الصوتي عبر Whisper غير مفعّل.',
+  'Impossible de transcrire cet audio.': 'تعذر نسخ هذا الملف الصوتي.',
+  'La limite quotidienne de l’assistant est atteinte.':
+      'تم بلوغ الحد اليومي للمساعد.',
+  'Le message est vide ou dépasse la taille autorisée.':
+      'الرسالة فارغة أو تتجاوز الحجم المسموح به.',
+  'Décrivez une dépense ou posez une question sur vos remboursements.':
+      'صف مصروفًا أو اطرح سؤالًا عن تعويضاتك.',
+  'Choisissez un audio de moins de 5 Mo.':
+      'اختر ملفًا صوتيًا لا يتجاوز ٥ ميغابايت.',
+  'Impossible de charger les données de REMBO.': 'تعذر تحميل بيانات ريمبو.',
+  'Délai de déclaration : {days} jours': 'أجل التصريح: {days} أيام',
+  'Projet ou client facultatif': 'المشروع أو العميل اختياري',
+  'Justificatif facultatif': 'المستند الإثباتي اختياري',
+  'Aucune règle trouvée pour cette catégorie.':
+      'لم يتم العثور على قاعدة لهذه الفئة.',
+  'Aucune dépense personnelle ne correspond.': 'لا يوجد مصروف شخصي مطابق.',
+  'Vérifier la dépense': 'مراجعة المصروف',
+  'Joindre un audio': 'إرفاق ملف صوتي',
+  'Votre message': 'رسالتك',
+  'Envoyer': 'إرسال',
   'MAD': 'درهم',
   'Les données enregistrées sur ce téléphone sont illisibles.':
       'تعذرت قراءة البيانات المحفوظة على هذا الهاتف.',

@@ -452,6 +452,7 @@ export async function transcribeAudio(
   );
   form.append("model", e.model);
   if (language) form.append("language", language);
+  if (e.host === "api.groq.com") form.append("response_format", "verbose_json");
   try {
     const res = await fetch(`${e.base}/audio/transcriptions`, {
       method: "POST",
@@ -468,7 +469,12 @@ export async function transcribeAudio(
       console.error("transcription", res.status, text);
       return NOTHING;
     }
-    return toHeard(String((await res.json()).text ?? ""));
+    const result = await res.json();
+    const lang = String(result.language ?? "").toLowerCase();
+    const heard = toHeard(String(result.text ?? ""));
+    if (lang === "arabic" || lang === "ar") return { ...heard, language: "ar" };
+    if (lang === "french" || lang === "fr") return { ...heard, language: "fr" };
+    return heard;
   } catch (err) {
     if (isBusy(err)) throw err;
     console.error("transcription", err);

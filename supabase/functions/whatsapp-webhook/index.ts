@@ -70,12 +70,12 @@ import {
   isYes,
   type Lang,
   langOf,
-  mad,
   missing,
   nextStep,
   phrase,
   same,
   type Say,
+  summary,
   validated,
 } from "./phrases.ts";
 
@@ -832,14 +832,15 @@ async function linkNumber(
   await reply(to, LINK_REPLIES[String(data)] ?? LINK_REPLIES.invalid);
 }
 
-/** « oui » sends the draft only as it was last read out to the person: in
- * the last reply, complete and with the same amount. Else it is read out
+/** « oui » sends only the complete draft shown in the last reply.
+ * If any displayed field changed, the draft is read out
  * (again) first. */
 async function confirm(t: Talk, turns: Turn[], draft: Draft | null) {
   if (!draft) return answerTo(t, phrase("nothingPending", t.lang));
   const last = turns.findLast((turn) => turn.author === "rembo");
   const readOut = last?.expenseId === draft.id && missing(draft) === null &&
-    last.body.includes(`· ${mad(draft.amountCents)} ·`);
+    (last.body.includes(summary(draft, "fr")) ||
+      last.body.includes(summary(draft, "ar")));
   if (!readOut) return answerTo(t, nextStep(draft, t.lang), draft.id);
   // Same control as in the app; the server decides the outcome.
   const { data, error } = await db().rpc("control_expense", {

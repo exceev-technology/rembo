@@ -49,6 +49,8 @@ export type Clarification = {
   text: string;
 };
 
+export type Lookup = { kind: "policy" | "status"; query: string };
+
 type DraftResponse = { clarification?: Clarification; reply?: string };
 
 export type Understanding =
@@ -56,7 +58,7 @@ export type Understanding =
   | ({ intent: "update"; fields: Fields } & DraftResponse)
   | { intent: "cancel" }
   | { intent: "nothingPending" }
-  | { intent: "other"; reply: string | null };
+  | { intent: "other"; reply: string | null; lookup?: Lookup };
 
 export const CONVERSATION_INSTRUCTIONS = `You help an employee in Morocco \
 declare work expenses through WhatsApp, in French, darija or Arabic. You \
@@ -234,7 +236,13 @@ export function toUnderstanding(
     case "cancel":
       return draft ? { intent: "cancel" } : { intent: "other", reply: null };
     case "other":
-      return { intent: "other", reply: safeReply(r.reply) };
+      return {
+        intent: "other",
+        reply: safeReply(r.reply),
+        ...(r.lookup === "policy" || r.lookup === "status"
+          ? { lookup: { kind: r.lookup, query: text(r.query, 80) ?? "" } }
+          : {}),
+      };
     default:
       return null;
   }
@@ -333,6 +341,7 @@ export async function understand(
   draft: Draft | null,
   message: string,
   language = "French",
+  inApp = false,
 ): Promise<Understanding | null> {
   try {
     return await patiently(
@@ -349,7 +358,17 @@ export async function understand(
             temperature: 0,
             response_format: { type: "json_object" },
             messages: [
-              { role: "system", content: CONVERSATION_INSTRUCTIONS },
+              {
+                role: "system",
+                content: CONVERSATION_INSTRUCTIONS +
+                  (inApp
+                    ? "\nThis is the in-app assistant. For policy questions return intent other, " +
+                      'lookup:"policy", and optional query with the category name. For expense status ' +
+                      'return intent other, lookup:"status", and optional query with a short merchant ' +
+                      "or expense title. The app shows verified facts. Do not invent the answer. " +
+                      "The employee reviews and submits expenses in the form."
+                    : ""),
+              },
               {
                 role: "user",
                 content: prompt(history, draft, message, language),

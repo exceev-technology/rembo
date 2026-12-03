@@ -48,6 +48,13 @@ class HomeTab extends StatelessWidget {
         onPressed: () => ShellTabs.goTo(context, ShellTab.activity),
       ),
       children: [
+        if (!state.isLocal && !state.isDemo)
+          _Callout(
+            key: const ValueKey('home-expense-chat'),
+            icon: Icons.chat_outlined,
+            text: tr('Assistant dépenses'),
+            onTap: () => Navigator.of(context).pushNamed(AppRoutes.expenseChat),
+          ),
         if (state.loadError != null) ...[
           RemboMessage(
             tone: MessageTone.error,

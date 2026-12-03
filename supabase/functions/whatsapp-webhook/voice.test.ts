@@ -204,7 +204,8 @@ it("a voice note gets a short title and a voice reply", async () => {
   assertEquals(w.expenses[0].amount_cents, 5000);
   assertEquals(w.expenses[0].transcript, sentence);
   assertEquals(w.expenses[0].voice_path, "omar/e1-voice");
-  assertStringIncludes(w.last, "Taxi · 50,00 MAD · Transport");
+  assertStringIncludes(w.last, "• Fournisseur : Taxi\n• Montant : 50,00 MAD");
+  assertStringIncludes(w.last, "• Catégorie : Transport");
   assertStringIncludes(w.said[0], "50 dirhams");
   assertEquals(w.notes, [{ id: "up-1", voice: true }]);
   assertEquals(w.texts, []);
@@ -293,6 +294,21 @@ it("keeps the server question when the model asks for the wrong field", async ()
   });
   assertStringIncludes(w.said[0], "C’était pour quoi");
   assert(!w.said[0].includes("Combien"));
+  assertStringIncludes(w.last, "• Fournisseur : À compléter");
+  assertStringIncludes(w.last, "• Catégorie : À compléter");
+  assertStringIncludes(w.last, "depuis l’accueil de REMBO");
+});
+
+it("labels Autre as a category in both text and speech", async () => {
+  const w = new World();
+  await w.speak("Bagagerie 30 dirhams", "fr", {
+    intent: "new",
+    supplier: "Bagagerie",
+    amount_mad: 30,
+    category: "Autre",
+  });
+  assertStringIncludes(w.last, "• Catégorie : Autre");
+  assertStringIncludes(w.said[0], "Catégorie : Autre");
 });
 
 it("a spoken correction changes the draft, then a spoken yes sends it", async () => {
@@ -366,10 +382,8 @@ it("what is missing is asked, one question at a time", async () => {
   });
   assertStringIncludes(w.last, "C’était pour quoi");
   await w.speak("Un taxi", "fr", { intent: "update", supplier: "Taxi" });
-  assertStringIncludes(
-    w.prompts[1],
-    '"speaker":"rembo","text":"50,00 MAD\\nC’était pour quoi',
-  );
+  assertStringIncludes(w.prompts[1], "• Montant : 50,00 MAD");
+  assertStringIncludes(w.prompts[1], "C’était pour quoi");
   assertStringIncludes(w.last, "C’est du transport");
   await w.speak("Transport", "fr", { intent: "update", category: "transport" });
   assertStringIncludes(w.last, "oui");

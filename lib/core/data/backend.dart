@@ -93,6 +93,9 @@ abstract class RemboBackend {
   /// Short-lived link to the voice note of a WhatsApp expense.
   Future<String?> voiceUrl(Expense expense) async => null;
 
+  Future<Map<String, dynamic>> expenseChat(Map<String, Object?> request) =>
+      Future.error(const RemboException('Assistant indisponible'));
+
   /// A one-time code the person sends as « LIER 123456 » from their
   /// WhatsApp: the server then links the number it came from, so nobody can
   /// link a number they do not hold. Messages from that number become the
