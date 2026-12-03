@@ -366,7 +366,10 @@ it("what is missing is asked, one question at a time", async () => {
   });
   assertStringIncludes(w.last, "C’était pour quoi");
   await w.speak("Un taxi", "fr", { intent: "update", supplier: "Taxi" });
-  assertStringIncludes(w.prompts[1], "REMBO: 50,00 MAD\nC’était pour quoi");
+  assertStringIncludes(
+    w.prompts[1],
+    '"speaker":"rembo","text":"50,00 MAD\\nC’était pour quoi',
+  );
   assertStringIncludes(w.last, "C’est du transport");
   await w.speak("Transport", "fr", { intent: "update", category: "transport" });
   assertStringIncludes(w.last, "oui");
@@ -409,7 +412,18 @@ it("a change of subject is followed", async () => {
     reply: "Je prépare vos notes de frais.",
   });
   assertStringIncludes(w.last, "Je prépare vos notes de frais.");
-  assertStringIncludes(w.last, "Taxi");
+  assert(!w.last.includes("Taxi"));
+  await w.speak("Dans ce cas, mets-le au client Atlas", "fr", {
+    intent: "update",
+    project: "Client Atlas",
+    reply: "Merci pour la précision sur le client.",
+  });
+  assertStringIncludes(w.prompts[2], "Je prépare vos notes de frais.");
+  assertStringIncludes(w.prompts[2], '"draft":"active"');
+  assertStringIncludes(w.last, "Merci pour la précision sur le client.");
+  assertEquals(w.expenses.length, 1);
+  assertEquals(w.expenses[0].project, "Client Atlas");
+  assertEquals(w.expenses[0].amount_cents, 5000);
   await w.speak("Déjeuner 120 MAD", "fr", {
     intent: "new",
     supplier: "Déjeuner",

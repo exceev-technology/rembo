@@ -743,7 +743,9 @@ async function converse(
       // Sent or deleted from the app in the meantime.
       return answerTo(t, phrase("nothingPending", t.lang));
     }
-    const noted = phrase("noted", t.lang).text;
+    const noted = understood.reply && langOf(understood.reply) === t.lang
+      ? understood.reply
+      : phrase("noted", t.lang).text;
     return answerTo(
       t,
       nextStep(updated, t.lang, noted, understood.clarification),
@@ -763,12 +765,10 @@ async function converse(
   }
   if (understood.intent === "other" || understood.intent === "cancel") {
     const words = understood.intent === "other" ? understood.reply : null;
-    // Answered, then back to the expense in progress, if any.
-    if (draft && words) {
-      return answerTo(t, nextStep(draft, t.lang, words), draft.id);
-    }
+    // A side answer does not imply the user has seen or confirmed the draft.
+    if (words && langOf(words) === t.lang) return answerTo(t, same(words));
     if (draft) return answerTo(t, nextStep(draft, t.lang), draft.id);
-    return answerTo(t, words ? same(words) : phrase("other", t.lang));
+    return answerTo(t, phrase("other", t.lang));
   }
 
   // What the engine left out was not said: the rules do not guess it.
@@ -789,7 +789,12 @@ async function converse(
     transcript: text.slice(0, 500),
   });
   if (recording && !await keepFile(t, id, recording, true)) return;
-  const before = draft ? phrase("kept", t.lang).text : "";
+  const words = understood.intent === "new" ? understood.reply : undefined;
+  const before = words && langOf(words) === t.lang
+    ? words
+    : draft
+    ? phrase("kept", t.lang).text
+    : "";
   await answerTo(
     t,
     nextStep(

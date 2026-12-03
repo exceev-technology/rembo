@@ -90,10 +90,10 @@ Deno.test("the engine sees the day's turns and the draft", () => {
     taxi,
     "Il manque le client Marjane",
   );
-  assertStringIncludes(p, "Employee: Taxi 45 DHS");
-  assertStringIncludes(p, "REMBO: Taxi · 45,00 MAD");
+  assertStringIncludes(p, '"speaker":"employee","text":"Taxi 45 DHS');
+  assertStringIncludes(p, '"speaker":"rembo","text":"Taxi · 45,00 MAD');
   assertStringIncludes(p, '"amount_mad":45');
-  assertStringIncludes(p, "New message: Il manque le client Marjane");
+  assertStringIncludes(p, 'New message: "Il manque le client Marjane"');
 });
 
 Deno.test("the JSON object is found inside a code block", () => {

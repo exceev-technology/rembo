@@ -49,9 +49,11 @@ export type Clarification = {
   text: string;
 };
 
+type DraftResponse = { clarification?: Clarification; reply?: string };
+
 export type Understanding =
-  | { intent: "new"; fields: Fields | null; clarification?: Clarification }
-  | { intent: "update"; fields: Fields; clarification?: Clarification }
+  | ({ intent: "new"; fields: Fields | null } & DraftResponse)
+  | ({ intent: "update"; fields: Fields } & DraftResponse)
   | { intent: "cancel" }
   | { intent: "nothingPending" }
   | { intent: "other"; reply: string | null };
@@ -106,7 +108,22 @@ in dirhams), category (one of ${
 short French sentence on what the expense was for). Use null for anything \
 not said. Never invent an amount.
 
-For new or update, optionally provide one short clarification question in +the requested reply language. After applying your fields, ask only about +the first missing field in this order: amount, supplier, category. Use +the employee's words to make it specific. For example, after "J’ai payé un +supplément", if the amount is already known and the supplier is missing, +ask "À quoi correspond ce supplément ?" Do not restate an amount, invent +facts, confirm anything, or ask multiple questions. If nothing is missing, +return null for clarification.
+Follow the thread even when the employee interrupts it with a separate question.
+A question about the workflow is intent "other"; answer it directly, and keep the draft intact.
+A later correction can still refer to the active draft. Use the history to identify
+what "that", "instead", or a short reply refers to. A turn about a different draft
+is context only. If the employee refers to an older expense or the reference is
+ambiguous, use "other" to ask which one they mean instead of changing the active draft.
+Cancel only when the employee clearly asks to cancel the active draft.
+
+Write naturally in the requested language, using the employee's words when useful.
+For "new" or "update", "reply" can be a brief acknowledgment in context or null.
+The server adds the actual summary and confirmation. Never claim that an action
+has happened, promise approval, invent company policy, or give a financial figure.
+If clarification is needed, ask one question about the first field still missing
+after your proposed changes, in order: amount, supplier, category.
+For a known amount and an unexplained surcharge, ask "À quoi correspond ce supplément ?"
+If nothing is missing, return null for clarification.
 
 Answer with one JSON object: {"intent": "...", "supplier": ..., \
 "amount_mad": ..., "category": ..., "project": ..., "reason": ..., \
@@ -155,7 +172,7 @@ const CLAIM = new RegExp(
 export function safeReply(value: unknown): string | null {
   const reply = text(value, 400);
   if (!reply || reply.length > 300) return null;
-  return /[\d٠-٩]/.test(reply) || CLAIM.test(reply) ? null : reply;
+  return /\p{N}/u.test(reply) || CLAIM.test(reply) ? null : reply;
 }
 
 function readClarification(value: unknown): Clarification | undefined {
@@ -201,7 +218,12 @@ export function toUnderstanding(
     reason: text(r.reason, 200),
   };
   const question = readClarification(r.clarification);
-  const extra = question ? { clarification: question } : {};
+  const acknowledgment = safeReply(r.reply);
+  const extra: DraftResponse = {};
+  if (question) extra.clarification = question;
+  if (acknowledgment && !/[?؟]/u.test(acknowledgment)) {
+    extra.reply = acknowledgment;
+  }
   switch (r.intent) {
     case "update":
       return draft ? { intent: "update", fields, ...extra } : {
@@ -283,9 +305,13 @@ export function prompt(
   message: string,
   language = "French",
 ) {
-  const turns = history.slice(-12).map((t) =>
-    `${t.author === "person" ? "Employee" : "REMBO"}: ${t.body.slice(0, 400)}`
-  ).join("\n");
+  const turns = history.slice(-12).map((t) => ({
+    speaker: t.author === "person" ? "employee" : "rembo",
+    text: t.body.slice(0, 2000),
+    ...(t.expenseId
+      ? { draft: t.expenseId === draft?.id ? "active" : "different" }
+      : {}),
+  }));
   const current = draft
     ? JSON.stringify({
       supplier: draft.supplier,
@@ -295,8 +321,8 @@ export function prompt(
       reason: draft.reason,
     })
     : "none";
-  return `Conversation so far:\n${turns || "(none)"}\n\n` +
-    `Draft expense: ${current}\n\nNew message: ${message}\n\n` +
+  return `Conversation so far: ${JSON.stringify(turns)}\n\n` +
+    `Draft expense: ${current}\n\nNew message: ${JSON.stringify(message)}\n\n` +
     `Language of "reply": ${language}`;
 }
 
