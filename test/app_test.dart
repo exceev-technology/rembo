@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:rembo/core/data/app_state.dart';
 import 'package:rembo/core/data/local_backend.dart';
 import 'package:rembo/core/data/models.dart';
 import 'package:rembo/core/format/formatters.dart';
+import 'package:rembo/core/theme/rembo_theme.dart';
 import 'package:rembo/features/auth/login_screen.dart';
 
 late DemoBackend backend;
@@ -290,6 +292,60 @@ void main() {
     await _tap(tester, 'rules-auto-approve');
     expect(state.autoApprove, isTrue);
     expect(await backend.fetchAutoApprove(), isTrue);
+  });
+
+  testWidgets('Policy switches distinguish off, on, and unavailable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    var selected = false;
+    var saving = false;
+    final saved = Completer<void>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: RemboTheme.light(),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => SwitchListTile(
+              title: const Text('Justificatif requis'),
+              value: selected,
+              onChanged: saving
+                  ? null
+                  : (value) async {
+                      setState(() {
+                        selected = value;
+                        saving = true;
+                      });
+                      await saved.future;
+                      setState(() => saving = false);
+                    },
+            ),
+          ),
+        ),
+      ),
+    );
+    final control = find.byType(Switch);
+    expect(tester.widget<Switch>(control).value, isFalse);
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+    await tester.tap(find.text('Justificatif requis'));
+    await tester.pumpAndSettle();
+    final unavailable = tester.widget<Switch>(control);
+    expect(unavailable.value, isTrue);
+    expect(unavailable.onChanged, isNull);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    final theme = SwitchTheme.of(tester.element(control));
+    expect(
+      theme.trackOutlineColor!.resolve({WidgetState.disabled}),
+      isNot(theme.trackOutlineColor!.resolve({})),
+    );
+    saved.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(control).value, isTrue);
+    expect(tester.widget<Switch>(control).onChanged, isNotNull);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
   });
 
   testWidgets('The manager imports the company policy and applies it', (
