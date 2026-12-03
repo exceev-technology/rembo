@@ -38,6 +38,7 @@ class World {
   quota = true;
   speech = true;
   sends = true;
+  receiptEngine = true;
 
   async fetch(input: string | URL | Request, init?: RequestInit) {
     const request = new Request(input, init);
@@ -164,7 +165,10 @@ class World {
       TRANSCRIBE_MODEL: "g",
       SPEECH_MODEL: "tts",
     };
-    for (const [k, v] of Object.entries(values)) Deno.env.set(k, v);
+    for (const [k, v] of Object.entries(values)) {
+      if (!this.receiptEngine && k.startsWith("RECEIPT_")) continue;
+      Deno.env.set(k, v);
+    }
     try {
       await handle({ id: "wamid.1", from: "212600000003", ...message });
     } finally {
@@ -331,6 +335,14 @@ it("an engine down: the rules follow, the person is told", async () => {
   await deaf.run({ type: "audio", audio: { id: "m1" } });
   assertEquals(deaf.expenses, []);
   assertStringIncludes(deaf.last, "répéter");
+});
+
+it("without an engine, a greeting does not create an empty draft", async () => {
+  const w = new World();
+  w.receiptEngine = false;
+  await w.type("Bonjour");
+  assertEquals(w.expenses, []);
+  assertEquals(w.turns.filter((turn) => turn.author === "rembo").length, 1);
 });
 
 it("past the daily allowance, a note is not read", async () => {

@@ -675,7 +675,7 @@ async function converse(
       followUpByRules(text, draft, read) ??
       // Without an engine, what names no amount, category nor client is
       // not an expense.
-      (read.amountCents > 0 || read.category || read.project || agent === null
+      (read.amountCents > 0 || read.category || read.project
         ? { intent: "new", fields: null }
         : { intent: "other", reply: null });
 
