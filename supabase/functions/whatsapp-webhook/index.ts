@@ -744,7 +744,11 @@ async function converse(
       return answerTo(t, phrase("nothingPending", t.lang));
     }
     const noted = phrase("noted", t.lang).text;
-    return answerTo(t, nextStep(updated, t.lang, noted), draft.id);
+    return answerTo(
+      t,
+      nextStep(updated, t.lang, noted, understood.clarification),
+      draft.id,
+    );
   }
   if (understood.intent === "cancel" && draft) {
     const { data, error } = await db().from("expenses").delete()
@@ -786,7 +790,16 @@ async function converse(
   });
   if (recording && !await keepFile(t, id, recording, true)) return;
   const before = draft ? phrase("kept", t.lang).text : "";
-  await answerTo(t, nextStep(asDraft(id, parsed), t.lang, before), id);
+  await answerTo(
+    t,
+    nextStep(
+      asDraft(id, parsed),
+      t.lang,
+      before,
+      understood.intent === "new" ? understood.clarification : undefined,
+    ),
+    id,
+  );
 }
 
 const LINK_REPLIES: Record<string, string> = {

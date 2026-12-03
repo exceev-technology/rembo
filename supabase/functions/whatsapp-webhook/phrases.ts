@@ -1,7 +1,7 @@
 // What REMBO says on WhatsApp, in French and in Arabic, written and spoken.
 // The figures come from the database, never from an engine.
 
-import type { Draft } from "./conversation.ts";
+import type { Clarification, Draft } from "./conversation.ts";
 
 export type Lang = "fr" | "ar";
 
@@ -70,7 +70,12 @@ export const summary = (d: Draft, lang: Lang) =>
 const lines = (...parts: string[]) => parts.filter(Boolean).join("\n");
 
 /** The draft, then one question: what is missing, or « is it right? ». */
-export function nextStep(d: Draft, lang: Lang, before = ""): Say {
+export function nextStep(
+  d: Draft,
+  lang: Lang,
+  before = "",
+  clarification?: Clarification,
+): Say {
   const what = missing(d);
   const said = [
     d.supplier,
@@ -78,7 +83,9 @@ export function nextStep(d: Draft, lang: Lang, before = ""): Say {
     d.project,
   ].filter(Boolean).join(lang === "ar" ? "، " : ", ");
   const question = what
-    ? ASK[lang][what]
+    ? clarification?.field === what && langOf(clarification.text) === lang
+      ? clarification.text
+      : ASK[lang][what]
     : lang === "ar"
     ? "هل هذا صحيح؟ قل «نعم» للتأكيد، أو قل ما يجب تصحيحه."
     : "C’est bien ça ? Répondez « oui » pour confirmer, ou dites ce qu’il faut corriger.";

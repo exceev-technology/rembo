@@ -266,9 +266,14 @@ it("asks what a vague vocal was for and titles the same draft on reply", async (
     intent: "new",
     amount_mad: 30,
     supplier: "Supplément",
+    clarification: {
+      field: "supplier",
+      text: "À quoi correspond ce supplément ?",
+    },
   });
   assertEquals(w.expenses[0].supplier_name, "");
-  assertStringIncludes(w.said[0], "C’était pour quoi");
+  assertStringIncludes(w.said[0], "À quoi correspond ce supplément ?");
+  assertStringIncludes(w.said[0], "30 dirhams");
   await w.type("Pour le bagage", {
     intent: "update",
     supplier: "Supplément bagage",
@@ -277,6 +282,17 @@ it("asks what a vague vocal was for and titles the same draft on reply", async (
   assertEquals(w.expenses.length, 1);
   assertEquals(w.expenses[0].supplier_name, "Supplément bagage");
   assertEquals(w.expenses[0].amount_cents, 3000);
+});
+
+it("keeps the server question when the model asks for the wrong field", async () => {
+  const w = new World();
+  await w.speak("J’ai payé un supplément de 30 dirhams", "fr", {
+    intent: "new",
+    amount_mad: 30,
+    clarification: { field: "amount", text: "Combien avez-vous payé ?" },
+  });
+  assertStringIncludes(w.said[0], "C’était pour quoi");
+  assert(!w.said[0].includes("Combien"));
 });
 
 it("a spoken correction changes the draft, then a spoken yes sends it", async () => {
