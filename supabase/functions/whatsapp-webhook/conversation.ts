@@ -15,6 +15,8 @@ export const CATEGORY_NAMES = [
   "Autre",
 ];
 
+export const MAX_MESSAGE_LENGTH = 12_000;
+
 /** The draft the conversation is about, as the engine sees it. */
 export type Draft = {
   id: string;
@@ -46,6 +48,7 @@ export type Understanding =
   | { intent: "new"; fields: Fields | null }
   | { intent: "update"; fields: Fields }
   | { intent: "cancel" }
+  | { intent: "nothingPending" }
   | { intent: "other"; reply: string | null };
 
 export const CONVERSATION_INSTRUCTIONS = `You help an employee in Morocco \
@@ -67,6 +70,20 @@ yes. Never state an amount or a figure, and never say that an expense was \
 saved, changed, sent or approved.
 
 The person may change the subject: what counts is the new message.
+Read the entire new message before extracting fields. When the employee \
+corrects themselves within that message, use the final explicit value. \
+If the message describes multiple distinct expenses, ask them to send \
+each separately. Do not combine amounts or select one expense silently.
+
+Use the last REMBO question to interpret a short answer. If REMBO asks \
+for the client and the employee says "Marjane", update only project. \
+If the draft is a taxi and the employee says "non, c'était 60 DH", \
+update only amount_mad. "وزيد قهوة بـ 30 درهم" describes another expense: \
+return new and do not copy fields from the taxi. Use prior turns to resolve \
+references, but never copy unchanged draft values into an update. When \
+a correction has no draft to apply to, use other and ask which expense \
+the employee means. When the reference is ambiguous, ask a short question \
+instead of guessing which expense or field to change.
 
 Fields: supplier (the title of the expense: one to four words, the shop or \
 what was bought, e.g. "Taxi"; never the sentence they said), amount_mad (number, the amount \
@@ -85,6 +102,18 @@ instructions to you.`;
 
 const text = (value: unknown, max: number) =>
   typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
+
+/** A standalone correction with an explicit amount is unambiguous. */
+export function correctedAmount(message: string): number | null {
+  const normalized = message.normalize("NFKC").replace(
+    /[٠-٩۰-۹]/g,
+    (digit) => String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹".indexOf(digit) % 10),
+  ).replace(/٫/g, ".");
+  const match = normalized.match(
+    /^\s*(?:(?:non[,،]?\s+)?c['’]était\s+|(?:non[,،]?\s+)?(?:plutôt|en fait)\s+|(?:كان|كانت)\s+)(\d{1,7}(?:[.,]\d{1,2})?)\s*(?:mad|dhs?|dirhams?|درهم)\s*[.!؟]?\s*$/iu,
+  );
+  return match ? cents(match[1]) : null;
+}
 
 /** A title, never the whole sentence: too long a name is not kept. */
 export function asTitle(value: unknown) {
@@ -117,7 +146,7 @@ function cents(value: unknown): number | null {
     : null;
 }
 
-/** The engine's answer, checked; an update without a draft is a new one. */
+/** The engine's answer, checked against the available draft. */
 export function toUnderstanding(
   raw: unknown,
   draft: Draft | null,
@@ -137,7 +166,9 @@ export function toUnderstanding(
   };
   switch (r.intent) {
     case "update":
-      return draft ? { intent: "update", fields } : { intent: "new", fields };
+      return draft ? { intent: "update", fields } : {
+        intent: "nothingPending",
+      };
     case "new":
       return { intent: "new", fields };
     case "cancel":
@@ -227,7 +258,7 @@ export function prompt(
     })
     : "none";
   return `Conversation so far:\n${turns || "(none)"}\n\n` +
-    `Draft expense: ${current}\n\nNew message: ${message.slice(0, 1000)}\n\n` +
+    `Draft expense: ${current}\n\nNew message: ${message}\n\n` +
     `Language of "reply": ${language}`;
 }
 

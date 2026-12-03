@@ -56,8 +56,10 @@ import { say, speechEngine, toVoiceNote } from "../_shared/speech.ts";
 import {
   applyUpdate,
   asTitle,
+  correctedAmount,
   type Draft,
   followUpByRules,
+  MAX_MESSAGE_LENGTH,
   type Turn,
   understand,
   type Understanding,
@@ -663,22 +665,44 @@ async function converse(
   text: string,
   recording?: Media,
 ) {
+  if (text.length > MAX_MESSAGE_LENGTH) {
+    return answerTo(t, phrase("tooLong", t.lang));
+  }
   const draft = await lastDraft(t.owner);
   if (isYes(text)) return confirm(t, turns, draft);
   if (isNo(text) && draft) return answerTo(t, phrase("correct", t.lang));
 
+  const correction = correctedAmount(text);
+  if (correction !== null && !draft) {
+    return answerTo(t, phrase("nothingPending", t.lang));
+  }
   const read = parseMessage(text);
   const agent = engine("RECEIPT");
   const language = t.lang === "ar" ? "Arabic" : "French";
-  const understood: Understanding =
-    (agent ? await understand(agent, turns, draft, text, language) : null) ??
-      followUpByRules(text, draft, read) ??
-      // Without an engine, what names no amount, category nor client is
-      // not an expense.
-      (read.amountCents > 0 || read.category || read.project
-        ? { intent: "new", fields: null }
-        : { intent: "other", reply: null });
+  const understood: Understanding = (correction !== null
+    ? {
+      intent: "update",
+      fields: {
+        amountCents: correction,
+        supplier: null,
+        category: null,
+        project: null,
+        reason: null,
+      },
+    }
+    : agent
+    ? await understand(agent, turns, draft, text, language)
+    : null) ??
+    followUpByRules(text, draft, read) ??
+    // Without an engine, what names no amount, category nor client is
+    // not an expense.
+    (read.amountCents > 0 || read.category || read.project
+      ? { intent: "new", fields: null }
+      : { intent: "other", reply: null });
 
+  if (understood.intent === "nothingPending") {
+    return answerTo(t, phrase("nothingPending", t.lang));
+  }
   if (understood.intent === "update" && draft) {
     const updated = applyUpdate(draft, understood.fields);
     const { data, error } = await db().from("expenses").update({

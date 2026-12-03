@@ -55,8 +55,11 @@ Deno.test("an unknown category is not kept", () => {
   });
 });
 
-Deno.test("without a draft, an update is a new expense, a cancel nothing", () => {
-  assertEquals(toUnderstanding({ intent: "update" }, null)?.intent, "new");
+Deno.test("without a draft, an update does not open a new expense", () => {
+  assertEquals(
+    toUnderstanding({ intent: "update" }, null)?.intent,
+    "nothingPending",
+  );
   assertEquals(toUnderstanding({ intent: "cancel" }, null)?.intent, "other");
   assertEquals(toUnderstanding({ intent: "?" }, taxi), null);
 });

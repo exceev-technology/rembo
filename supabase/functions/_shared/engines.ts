@@ -14,13 +14,6 @@ const env = (name: string) => Deno.env.get(name) ?? "";
 const VAT_RATES = [20, 14, 10, 7, 0];
 const CURRENCIES = ["MAD", "EUR", "USD", "GBP"];
 
-const MEDIA_TYPES = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-} as const;
-
 const Reading = z.object({
   readable: z.boolean(),
   supplier: z.string().nullable().optional(),
@@ -319,7 +312,8 @@ export const TRANSCRIBE_PROMPT =
   "in Moroccan darija, Arabic, French or a mix of them. Answer with one " +
   'JSON object and nothing else: {"language": "fr"|"darija"|"ar", "text": ' +
   '"..."}. language: the one mostly spoken. text: what is said, written in ' +
-  "French, faithfully, in one or two plain sentences. A short answer stays " +
+  "French, faithfully and in the original order. Do not summarize. " +
+  "Keep every amount and any correction or negation, even at the end. A short answer stays " +
   'short: a spoken yes is "Oui", a spoken no is "Non". Keep supplier names, ' +
   "place names and acronyms as said; write amounts in figures with their " +
   "currency (MAD when dirhams are meant). Never guess: leave out a word or " +
@@ -338,7 +332,7 @@ export function toHeard(content: string): Heard {
     try {
       const r = JSON.parse(plain);
       return {
-        text: typeof r.text === "string" ? r.text.trim().slice(0, 500) : "",
+        text: typeof r.text === "string" ? r.text.trim() : "",
         language: /^(ar|darija)/i.test(String(r.language ?? "")) ? "ar" : "fr",
       };
     } catch {
@@ -347,7 +341,7 @@ export function toHeard(content: string): Heard {
     }
   }
   return {
-    text: plain.slice(0, 500),
+    text: plain,
     language: /[\u0600-\u06ff]/.test(plain) ? "ar" : "fr",
   };
 }
@@ -399,7 +393,11 @@ async function transcribeWithGemini(
       return NOTHING;
     }
     const payload = await res.json();
-    const parts = payload?.candidates?.[0]?.content?.parts ?? [];
+    const candidate = payload?.candidates?.[0];
+    if (candidate?.finishReason && candidate.finishReason !== "STOP") {
+      return NOTHING;
+    }
+    const parts = candidate?.content?.parts ?? [];
     return toHeard(
       parts.map((p: { text?: string }) => p.text ?? "").join(""),
     );

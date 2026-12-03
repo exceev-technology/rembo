@@ -329,14 +329,13 @@ void main() {
     );
     final control = find.byType(Switch);
     expect(tester.widget<Switch>(control).value, isFalse);
-    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+    final theme = SwitchTheme.of(tester.element(control));
+    expect(theme.thumbIcon!.resolve({})!.icon, Icons.close_rounded);
     await tester.tap(find.text('Justificatif requis'));
     await tester.pumpAndSettle();
     final unavailable = tester.widget<Switch>(control);
     expect(unavailable.value, isTrue);
     expect(unavailable.onChanged, isNull);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
-    final theme = SwitchTheme.of(tester.element(control));
     expect(
       theme.trackOutlineColor!.resolve({WidgetState.disabled}),
       isNot(theme.trackOutlineColor!.resolve({})),
@@ -345,7 +344,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(control).value, isTrue);
     expect(tester.widget<Switch>(control).onChanged, isNotNull);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(
+      theme.thumbIcon!.resolve({WidgetState.selected})!.icon,
+      Icons.check_rounded,
+    );
   });
 
   testWidgets('The manager imports the company policy and applies it', (

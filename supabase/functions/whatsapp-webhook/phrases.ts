@@ -94,6 +94,7 @@ type Key =
   | "nothingPending"
   | "correct"
   | "unheard"
+  | "tooLong"
   | "noFile"
   | "fileNotKept"
   | "limit"
@@ -107,6 +108,11 @@ type Key =
   | "kinds";
 
 const PHRASES: Record<Key, Record<Lang, string>> = {
+  tooLong: {
+    fr:
+      "Ce message est trop long. Envoyez une version plus courte, avec une dépense par message.",
+    ar: "هذه الرسالة طويلة. أرسل رسالة أقصر، بمصروف واحد في كل رسالة.",
+  },
   noted: { fr: "C’est noté.", ar: "تم التسجيل." },
   other: {
     fr:

@@ -226,14 +226,63 @@ it("a spoken correction changes the draft, then a spoken yes sends it", async ()
   const w = new World();
   await w.speak("Taxi 50 MAD", "fr", TAXI);
   await w.speak("Non, c’était 60 MAD", "fr", {
-    intent: "update",
-    amount_mad: 60,
+    intent: "new",
+    amount_mad: 90,
   });
   assertEquals(w.expenses.length, 1);
   assertEquals(w.expenses[0].amount_cents, 6000);
+  assertEquals(w.expenses[0].supplier_name, "Taxi");
+  assertEquals(w.prompts.length, 1);
   assertStringIncludes(w.said[1], "60 dirhams");
   await w.speak("Oui.", "fr");
   assertEquals(w.expenses[0].status, "needs_review");
+});
+
+it("a standalone correction without a draft does not create an expense", async () => {
+  const w = new World();
+  await w.type("C’était 60 DH", TAXI);
+  assertEquals(w.expenses, []);
+  assertEquals(w.prompts, []);
+});
+
+it("a long voice transcript reaches the agent with its final correction", async () => {
+  const w = new World();
+  const message = "Taxi 50 DH pour le client Marjane. " +
+    "Le trajet était pour une réunion de travail. ".repeat(30) +
+    "Finalement, le tarif était de 60 DH.";
+  await w.speak(message, "fr", {
+    ...TAXI,
+    amount_mad: 60,
+    project: "Client Marjane",
+  });
+  assertStringIncludes(w.prompts[0], message);
+  assertEquals(w.expenses[0].amount_cents, 6000);
+  assertEquals(w.expenses[0].project, "Client Marjane");
+  assertEquals(w.notes.length, 1);
+  assertEquals(w.texts, []);
+});
+
+it("an oversized voice transcript is rejected without creating a draft", async () => {
+  const w = new World();
+  await w.speak("Taxi 50 DH. ".repeat(1100), "fr", TAXI);
+  assertEquals(w.prompts, []);
+  assertEquals(w.expenses, []);
+  assertStringIncludes(w.said[0], "trop long");
+});
+
+it("a darija correction updates just the amount, then a new expense stays separate", async () => {
+  const w = new World();
+  await w.type("Taxi 50 MAD", TAXI);
+  await w.speak("كانت ٦٠٫٥٠ درهم", "darija");
+  assertEquals(w.expenses[0].amount_cents, 6050);
+  assertEquals(w.expenses[0].category, "Transport");
+  await w.speak("وزيد قهوة بـ 30 درهم", "darija", {
+    intent: "new",
+    supplier: "Café",
+    amount_mad: 30,
+    category: "Repas",
+  });
+  assertEquals(w.expenses.map((expense) => expense.amount_cents), [6050, 3000]);
 });
 
 it("what is missing is asked, one question at a time", async () => {
