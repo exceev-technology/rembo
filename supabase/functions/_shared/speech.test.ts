@@ -59,7 +59,7 @@ Deno.test("the voice note is a sound OGG/Opus file of the same length", async ()
 Deno.test("what was heard: the JSON, a plain text, never half an object", () => {
   assertEquals(toHeard('{"language":"darija","text":"Oui"}'), {
     text: "Oui",
-    language: "ar",
+    language: "darija",
   });
   assertEquals(toHeard("Taxi 30 MAD"), { text: "Taxi 30 MAD", language: "fr" });
   assertEquals(toHeard("طاكسي 30 درهم").language, "ar");

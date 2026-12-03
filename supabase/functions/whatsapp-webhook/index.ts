@@ -609,7 +609,7 @@ async function answer(message: any) {
       phrase(heard.busy ? "failed" : "unheard", talk.lang),
     );
   }
-  talk.lang = heard.language;
+  talk.lang = heard.language === "darija" ? "ar" : heard.language;
   await remember(owner, "person", `(note vocale) ${heard.text}`);
   await converse(talk, turns, heard.text, media);
 }
@@ -678,7 +678,9 @@ async function converse(
   }
   const read = parseMessage(text);
   const agent = engine("RECEIPT");
-  const language = t.lang === "ar" ? "Arabic" : "French";
+  const language = t.lang === "ar"
+    ? "Modern Standard Arabic (الفصحى)"
+    : "French";
   const understood: Understanding = (correction !== null
     ? {
       intent: "update",

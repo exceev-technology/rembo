@@ -211,15 +211,18 @@ it("a voice note gets a short title and a voice reply", async () => {
   assertEquals(new TextDecoder().decode(w.uploaded[0].slice(0, 4)), "OggS");
 });
 
-it("darija is answered in Arabic, French in French", async () => {
+it("darija and Arabic are answered in Standard Arabic, French in French", async () => {
   const w = new World();
   await w.speak("Taxi 50 MAD", "darija", TAXI);
   assertStringIncludes(w.said[0], "50 درهم");
   await w.speak("Oui", "darija");
   assertEquals(w.expenses[0].status, "needs_review");
   assertStringIncludes(w.said[1], "موافقة");
+  await w.speak("Taxi 50 MAD", "ar", TAXI);
+  assertStringIncludes(w.said[2], "هل هذا صحيح؟");
+  assertStringIncludes(w.prompts[1], "Modern Standard Arabic (الفصحى)");
   await w.speak("Taxi 50 MAD", "fr", TAXI);
-  assertStringIncludes(w.said[2], "C’est bien ça");
+  assertStringIncludes(w.said[3], "C’est bien ça");
 });
 
 it("a spoken correction changes the draft, then a spoken yes sends it", async () => {
