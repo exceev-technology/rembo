@@ -85,8 +85,16 @@ a correction has no draft to apply to, use other and ask which expense \
 the employee means. When the reference is ambiguous, ask a short question \
 instead of guessing which expense or field to change.
 
-Fields: supplier (the title of the expense: one to four words, the shop or \
-what was bought, e.g. "Taxi"; never the sentence they said), amount_mad (number, the amount \
+Fields: supplier (a title of one to four words naming the merchant or the \
+specific purchase or service. Extract the essential information from the \
+whole message, even if it appears near the end. "J'ai payé un supplément de \
+30 dirhams pour le bagage" → "Supplément bagage". A bare "supplément", \
+"achat" or "dépense" does not identify the expense. Use null if the purchase \
+or merchant is unclear. Do not invent a merchant from a place or client. \
+When REMBO asks what the expense was and the answer is "Pour le bagage", \
+set supplier to "Supplément bagage" if the earlier message described a \
+supplement, otherwise "Bagage", and update the existing draft. Never use \
+the full transcript as the title), amount_mad (number, the amount \
 in dirhams), category (one of ${
   CATEGORY_NAMES.join(", ")
 }), project (the client or project, e.g. "Client Marjane"), reason (one \
@@ -119,6 +127,8 @@ export function correctedAmount(message: string): number | null {
 export function asTitle(value: unknown) {
   const title = text(value, 81);
   return title && title.length <= 60 && title.split(/\s+/).length <= 4 &&
+      !/^(?:(?:le|la|les|un|une|des)\s+)?(?:supplément|achat|dépense|paiement|frais|مصروف|مصاريف|دفع)[.!]?$/iu
+        .test(title) &&
       !/^(?:le|la|les|un|une)\s+.*\b(?:pour|chez|de|du|à)$/iu.test(title) &&
       !/^(?:je\b|j['’]|c['’]est\b)/iu.test(title) &&
       !/[!?؛]/u.test(title)

@@ -246,6 +246,39 @@ it("a French vocal with a mislabeled language and a corrected amount stays Frenc
   assertEquals(w.texts, []);
 });
 
+it("uses the purchase as a concise title when the transcript identifies it", async () => {
+  const w = new World();
+  const message = "J’ai payé 30 dirhams de supplément parce que mon bagage " +
+    "dépassait le poids autorisé.";
+  await w.speak(message, "fr", {
+    intent: "new",
+    amount_mad: 30,
+    supplier: "Supplément bagage",
+  });
+  assertEquals(w.expenses[0].supplier_name, "Supplément bagage");
+  assertEquals(w.expenses[0].transcript, message);
+  assertStringIncludes(w.said[0], "Supplément bagage");
+});
+
+it("asks what a vague vocal was for and titles the same draft on reply", async () => {
+  const w = new World();
+  await w.speak("J’ai payé un supplément de 30 dirhams", "fr", {
+    intent: "new",
+    amount_mad: 30,
+    supplier: "Supplément",
+  });
+  assertEquals(w.expenses[0].supplier_name, "");
+  assertStringIncludes(w.said[0], "C’était pour quoi");
+  await w.type("Pour le bagage", {
+    intent: "update",
+    supplier: "Supplément bagage",
+  });
+  assertStringIncludes(w.prompts[1], "J’ai payé un supplément");
+  assertEquals(w.expenses.length, 1);
+  assertEquals(w.expenses[0].supplier_name, "Supplément bagage");
+  assertEquals(w.expenses[0].amount_cents, 3000);
+});
+
 it("a spoken correction changes the draft, then a spoken yes sends it", async () => {
   const w = new World();
   await w.speak("Taxi 50 MAD", "fr", TAXI);

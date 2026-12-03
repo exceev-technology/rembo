@@ -118,6 +118,12 @@ export type Parsed = {
   reason: string;
 };
 
+function knownPurchase(text: string): string {
+  const match = CATEGORIES.map(([, pattern]) => text.match(pattern)?.[0])
+    .find(Boolean);
+  return match ? cap(match) : "";
+}
+
 /** An amount as people type it: 45, 45.5, 45,50. */
 const NUMBER = String.raw`(\d{1,7})(?:[.,](\d{1,2}))?`;
 const CURRENCY = String.raw`(?:dhs?|dirhams?|mad|درهم)(?![a-z])`;
@@ -156,8 +162,7 @@ export function parseMessage(text: string): Parsed {
   // A short title: the start of the message, or the word that says what
   // was bought (« Taxi ») when that start is a whole sentence.
   const start = clean.split(/[,.;]/)[0].replace(/\d.*$/, "").trim();
-  const known = CATEGORIES.map(([, re]) => clean.match(re)?.[0]).find(Boolean);
-  const supplier = asTitle(start) ?? (known ? cap(known) : "");
+  const supplier = asTitle(start) ?? knownPurchase(clean);
   return {
     supplier: supplier.slice(0, 80),
     amountCents,
@@ -764,17 +769,18 @@ async function converse(
 
   // What the engine left out was not said: the rules do not guess it.
   const f = understood.fields;
+  const fallbackTitle = recording ? knownPurchase(text) : read.supplier;
   const parsed: Parsed = f
     ? {
-      supplier: f.supplier ?? asTitle(read.supplier) ?? "",
+      supplier: f.supplier ?? "",
       amountCents: finalAmountCorrection(text) ?? f.amountCents ?? 0,
       category: f.category ?? "",
       project: f.project ?? "",
       reason: f.reason && f.reason !== text.trim().slice(0, 200)
         ? f.reason
-        : f.supplier ?? read.reason,
+        : f.supplier ?? "",
     }
-    : read;
+    : { ...read, supplier: fallbackTitle, reason: fallbackTitle };
   const id = await createDraft(t.owner, parsed, {
     transcript: text.slice(0, 500),
   });
