@@ -26,21 +26,36 @@ abstract final class RemboTheme {
       useMaterial3: true,
       colorScheme: scheme,
       switchTheme: SwitchThemeData(
-        thumbIcon: WidgetStateProperty.resolveWith((states) => Icon(
-          states.contains(WidgetState.selected)
-              ? Icons.check_rounded
-              : Icons.close_rounded,
-          size: 16,
-        )),
-        thumbColor: WidgetStateProperty.resolveWith((states) =>
+        thumbIcon: WidgetStateProperty.resolveWith(
+          (states) => Icon(
             states.contains(WidgetState.selected)
-                ? Colors.white
-                : RemboColors.indigo),
-        trackColor: WidgetStateProperty.resolveWith((states) =>
-            states.contains(WidgetState.selected)
+                ? Icons.check_rounded
+                : Icons.close_rounded,
+            size: 16,
+            color: states.contains(WidgetState.selected)
                 ? RemboColors.indigo
-                : RemboColors.surface),
-        trackOutlineColor: const WidgetStatePropertyAll(RemboColors.indigo),
+                : Colors.white,
+          ),
+        ),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? RemboColors.border
+              : states.contains(WidgetState.selected)
+              ? Colors.white
+              : RemboColors.indigo,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? RemboColors.background
+              : states.contains(WidgetState.selected)
+              ? RemboColors.indigo
+              : RemboColors.surface,
+        ),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? RemboColors.border
+              : RemboColors.indigo,
+        ),
         trackOutlineWidth: const WidgetStatePropertyAll(2),
       ),
       scaffoldBackgroundColor: RemboColors.background,
