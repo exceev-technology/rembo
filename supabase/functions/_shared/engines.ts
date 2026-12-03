@@ -310,8 +310,10 @@ export async function readPicture(
 export const TRANSCRIBE_PROMPT =
   "This voice note is part of a conversation about work expenses, spoken " +
   "in Moroccan darija, Arabic, French or a mix of them. Answer with one " +
-  'JSON object and nothing else: {"language": "fr"|"darija"|"ar", "text": ' +
-  '"..."}. language: label the original speech before translating. Use "darija" for ' +
+  'JSON object and nothing else: {"language": "fr"|"darija"|"ar", ' +
+  '"original_excerpt":"...", "text":"..."}. First quote a representative phrase ' +
+  "exactly as spoken in original_excerpt, without translating it. " +
+  'Use that phrase to label the original speech before translating. Use "darija" for ' +
   'Moroccan Arabic, "ar" for Standard Arabic, and "fr" for French. For mixed speech use ' +
   "the main language. text: what is said, written in " +
   "French, faithfully and in the original order. Do not summarize. " +
@@ -327,6 +329,17 @@ export type Heard = { text: string; language: "fr" | "ar" | "darija" };
 
 const NOTHING: Heard = { text: "", language: "fr" };
 
+// A clearly French source phrase outweighs an inconsistent language label.
+function clearlyFrench(value: unknown): boolean {
+  if (typeof value !== "string" || /\p{Script=Arabic}/u.test(value)) {
+    return false;
+  }
+  const markers = value.toLowerCase().match(
+    /\b(?:je|j['’]ai|c['’]est|pour|mais|plutôt|désolé|combien|euros)\b/gu,
+  ) ?? [];
+  return new Set(markers).size >= 2;
+}
+
 /** The engine's answer: the JSON asked for, else the text as it is. */
 export function toHeard(content: string): Heard {
   const plain = content.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
@@ -336,7 +349,9 @@ export function toHeard(content: string): Heard {
       const language = String(r.language ?? "").trim().toLowerCase();
       return {
         text: typeof r.text === "string" ? r.text.trim() : "",
-        language: language === "darija"
+        language: clearlyFrench(r.original_excerpt)
+          ? "fr"
+          : language === "darija"
           ? "darija"
           : /^ar\b/.test(language)
           ? "ar"

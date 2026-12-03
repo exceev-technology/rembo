@@ -225,6 +225,27 @@ it("darija and Arabic are answered in Standard Arabic, French in French", async 
   assertStringIncludes(w.said[3], "C’est bien ça");
 });
 
+it("a French vocal with a mislabeled language and a corrected amount stays French", async () => {
+  const w = new World();
+  const message = "Le supplément pour 10 dirhams à Majane. " +
+    "Non non désolé, ce n'est pas pour 10 dirhams mais plutôt pour 30 dirhams.";
+  w.heard = { text: message, language: "ar", original_excerpt: message };
+  w.agent = {
+    intent: "new",
+    supplier: "Le supplément pour",
+    amount_mad: 10,
+    reason: message,
+  };
+  await w.run({ type: "audio", audio: { id: "m1" } });
+  assertEquals(w.expenses.length, 1);
+  assertEquals(w.expenses[0].amount_cents, 3000);
+  assertEquals(w.expenses[0].supplier_name, "");
+  assertEquals(w.expenses[0].reason, "");
+  assertEquals(w.expenses[0].transcript, message);
+  assertStringIncludes(w.said[0], "30 dirhams");
+  assertEquals(w.texts, []);
+});
+
 it("a spoken correction changes the draft, then a spoken yes sends it", async () => {
   const w = new World();
   await w.speak("Taxi 50 MAD", "fr", TAXI);

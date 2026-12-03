@@ -196,10 +196,25 @@ class Expense {
 
   bool get foreignCurrency => currency != 'MAD';
 
-  /// What lists show: the reason when given, else the supplier.
-  String get title => supplier.isNotEmpty
-      ? supplier
-      : (reason.isNotEmpty ? reason : tr('Dépense sans titre'));
+  String get title {
+    if (!fromWhatsApp) {
+      return supplier.isNotEmpty
+          ? supplier
+          : (reason.isNotEmpty ? reason : tr('Dépense sans titre'));
+    }
+    final name = supplier.trim();
+    if (name.isNotEmpty &&
+        name.length <= 60 &&
+        name.split(RegExp(r'\s+')).length <= 4 &&
+        !RegExp(
+          r'\b(pour|chez|de|du|à)$',
+          caseSensitive: false,
+        ).hasMatch(name) &&
+        name != transcript?.trim()) {
+      return name;
+    }
+    return category.isNotEmpty ? tr(category) : tr('Dépense sans titre');
+  }
 
   /// The fields a submission needs; empty when the draft is complete.
   List<String> get missingFields => [

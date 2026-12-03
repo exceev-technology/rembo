@@ -120,6 +120,25 @@ export type Parsed = {
 
 /** An amount as people type it: 45, 45.5, 45,50. */
 const NUMBER = String.raw`(\d{1,7})(?:[.,](\d{1,2}))?`;
+const CURRENCY = String.raw`(?:dhs?|dirhams?|mad|درهم)(?![a-z])`;
+
+function amountOf(match: RegExpMatchArray): number {
+  return Number(match[1]) * 100 + Number((match[2] ?? "0").padEnd(2, "0"));
+}
+
+function finalAmountCorrection(text: string): number | null {
+  const contrast = text.match(
+    new RegExp(
+      `(?:\\bmais\\s+plutôt|\\bmais\\s+en\\s+fait)\\s+(?:pour\\s+)?${NUMBER}\\s*${CURRENCY}\\s*[.!]?\\s*$`,
+      "iu",
+    ),
+  );
+  if (!contrast || contrast.index === undefined) return null;
+  const before = text.slice(0, contrast.index);
+  return new RegExp(`${NUMBER}\\s*${CURRENCY}`, "iu").test(before)
+    ? amountOf(contrast)
+    : null;
+}
 
 /** Reads what it can from a short sentence; missing parts stay empty. */
 export function parseMessage(text: string): Parsed {
@@ -127,24 +146,18 @@ export function parseMessage(text: string): Parsed {
   // The number written with a currency is the amount (« 2 taxis, 45 dh »
   // costs 45); without one, the first number.
   const amount = clean.match(
-    new RegExp(`${NUMBER}\\s*(?:dhs?|dirhams?|mad|درهم)(?![a-z])`, "i"),
+    new RegExp(`${NUMBER}\\s*${CURRENCY}`, "i"),
   ) ??
     clean.match(new RegExp(NUMBER));
-  const amountCents = amount
-    ? parseInt(amount[1], 10) * 100 +
-      parseInt((amount[2] ?? "0").padEnd(2, "0"), 10)
-    : 0;
+  const amountCents = finalAmountCorrection(clean) ??
+    (amount ? amountOf(amount) : 0);
   const category = CATEGORIES.find(([, re]) => re.test(clean))?.[0] ?? "";
   const project = clean.match(/\b(client|projet)\s+([^,.;]+)/i);
   // A short title: the start of the message, or the word that says what
   // was bought (« Taxi ») when that start is a whole sentence.
   const start = clean.split(/[,.;]/)[0].replace(/\d.*$/, "").trim();
   const known = CATEGORIES.map(([, re]) => clean.match(re)?.[0]).find(Boolean);
-  const supplier = start && start.split(" ").length <= 4
-    ? start
-    : known
-    ? cap(known)
-    : "";
+  const supplier = asTitle(start) ?? (known ? cap(known) : "");
   return {
     supplier: supplier.slice(0, 80),
     amountCents,
@@ -152,7 +165,7 @@ export function parseMessage(text: string): Parsed {
     project: project
       ? `${cap(project[1])} ${project[2].trim()}`.slice(0, 80)
       : "",
-    reason: clean.slice(0, 200),
+    reason: supplier,
   };
 }
 
@@ -706,7 +719,13 @@ async function converse(
     return answerTo(t, phrase("nothingPending", t.lang));
   }
   if (understood.intent === "update" && draft) {
-    const updated = applyUpdate(draft, understood.fields);
+    const finalAmount = finalAmountCorrection(text);
+    const updated = applyUpdate(
+      draft,
+      finalAmount === null
+        ? understood.fields
+        : { ...understood.fields, amountCents: finalAmount },
+    );
     const { data, error } = await db().from("expenses").update({
       supplier_name: updated.supplier,
       amount_cents: updated.amountCents,
@@ -748,10 +767,12 @@ async function converse(
   const parsed: Parsed = f
     ? {
       supplier: f.supplier ?? asTitle(read.supplier) ?? "",
-      amountCents: f.amountCents ?? 0,
+      amountCents: finalAmountCorrection(text) ?? f.amountCents ?? 0,
       category: f.category ?? "",
       project: f.project ?? "",
-      reason: f.reason ?? read.reason,
+      reason: f.reason && f.reason !== text.trim().slice(0, 200)
+        ? f.reason
+        : f.supplier ?? read.reason,
     }
     : read;
   const id = await createDraft(t.owner, parsed, {

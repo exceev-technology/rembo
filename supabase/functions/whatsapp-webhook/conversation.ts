@@ -118,7 +118,10 @@ export function correctedAmount(message: string): number | null {
 /** A title, never the whole sentence: too long a name is not kept. */
 export function asTitle(value: unknown) {
   const title = text(value, 81);
-  return title && title.length <= 60 && title.split(/\s+/).length <= 8
+  return title && title.length <= 60 && title.split(/\s+/).length <= 4 &&
+      !/^(?:le|la|les|un|une)\s+.*\b(?:pour|chez|de|du|à)$/iu.test(title) &&
+      !/^(?:je\b|j['’]|c['’]est\b)/iu.test(title) &&
+      !/[!?؛]/u.test(title)
     ? title
     : null;
 }

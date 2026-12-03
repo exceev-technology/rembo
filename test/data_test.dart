@@ -396,6 +396,24 @@ void main() {
     });
   });
 
+  test('a WhatsApp draft uses a short title even with a legacy transcript', () {
+    const dictated = 'Le supplément pour 10 dirhams, mais plutôt 30 dirhams.';
+    Expense draft(String supplier, String category) => Expense(
+      id: 'voice-draft',
+      employeeId: 'u',
+      employeeName: '',
+      supplier: supplier,
+      category: category,
+      source: ExpenseSource.whatsapp,
+      reason: dictated,
+      transcript: dictated,
+      createdAt: _now,
+    );
+    expect(draft('Le supplément pour', '').title, 'Dépense sans titre');
+    expect(draft('', 'Transport').title, 'Transport');
+    expect(draft('Taxi Atlas', 'Transport').title, 'Taxi Atlas');
+  });
+
   test('a WhatsApp draft is only submitted by its author', () async {
     final b = _backend(autoApprove: true);
     await b.signIn(DemoBackend.marius.email, 'x');
