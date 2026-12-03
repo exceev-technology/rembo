@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/data/app_state.dart';
 import '../../core/widgets/rembo_widgets.dart';
@@ -18,6 +20,9 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _turns = <Map<String, String>>[];
+  final _voices = <int, String>{};
+  static const _player = MethodChannel('rembo/chat_audio');
+  bool _played = false;
   Map<String, dynamic>? _draft;
   bool _busy = false;
   String? _error;
@@ -35,9 +40,29 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
 
   @override
   void dispose() {
+    if (_played) unawaited(_stopPlayback());
     _input.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> _play(String voice) async {
+    try {
+      _played = true;
+      await _player.invokeMethod<void>('play', base64Decode(voice));
+    } catch (_) {
+      if (mounted) {
+        showRemboSnackBar(context, tr('Impossible de lire la réponse vocale.'));
+      }
+    }
+  }
+
+  Future<void> _stopPlayback() async {
+    try {
+      await _player.invokeMethod<void>('stop');
+    } catch (_) {
+      // Playback may have ended when the screen closed.
+    }
   }
 
   Future<void> _send({bool audio = false}) async {
@@ -91,6 +116,9 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
           'body': reply['message'] as String? ?? message,
         });
         _turns.add({'author': 'rembo', 'body': answer});
+        if (reply['voice'] case final String voice when voice.isNotEmpty) {
+          _voices[_turns.length - 1] = voice;
+        }
         _draft = reply['draft'] as Map<String, dynamic>?;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -178,7 +206,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Assistant dépenses'))),
+      appBar: AppBar(title: const Text('REMBO')),
       body: SafeArea(
         child: Column(
           children: [
@@ -193,7 +221,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
                         'Décrivez une dépense ou posez une question sur vos remboursements.',
                       ),
                     ),
-                  for (final turn in _turns)
+                  for (final (index, turn) in _turns.indexed)
                     Align(
                       alignment: turn['author'] == 'person'
                           ? AlignmentDirectional.centerEnd
@@ -201,7 +229,18 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
                       child: Card(
                         child: Padding(
                           padding: const EdgeInsets.all(12),
-                          child: Text(turn['body']!),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(turn['body']!),
+                              if (_voices[index] case final String voice)
+                                TextButton.icon(
+                                  onPressed: () => _play(voice),
+                                  icon: const Icon(Icons.play_arrow_rounded),
+                                  label: Text(tr('Écouter la réponse')),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

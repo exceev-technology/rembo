@@ -21,6 +21,31 @@ export function speechEngine(): Engine | null {
 
 export type Pcm = { rate: number; samples: Int16Array };
 
+/** Wrap PCM in a WAV container playable on Android and iOS. */
+export function toWav({ rate, samples }: Pcm): Uint8Array<ArrayBuffer> {
+  const length = samples.length * 2;
+  const bytes = new Uint8Array(44 + length);
+  const view = new DataView(bytes.buffer);
+  const tag = (at: number, value: string) =>
+    bytes.set(new TextEncoder().encode(value), at);
+  tag(0, "RIFF");
+  view.setUint32(4, 36 + length, true);
+  tag(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, "data");
+  view.setUint32(40, length, true);
+  for (let i = 0; i < samples.length; i++) {
+    view.setInt16(44 + i * 2, samples[i], true);
+  }
+  return bytes;
+}
+
 const toSamples = (bytes: Uint8Array) => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const samples = new Int16Array(bytes.length >> 1);

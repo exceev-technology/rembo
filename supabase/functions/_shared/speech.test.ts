@@ -1,11 +1,16 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { oggCrc, toPcm, toVoiceNote } from "./speech.ts";
+import { oggCrc, toPcm, toVoiceNote, toWav } from "./speech.ts";
 import { toHeard } from "./engines.ts";
 
 const samples = Int16Array.from(
   { length: 48000 },
   (_, i) => 8000 * Math.sin(i * 2 * Math.PI * 440 / 24000),
 );
+
+Deno.test("chat WAV preserves the mono samples Gemini produced", () => {
+  const pcm = { rate: 24000, samples: new Int16Array([0, -500, 500]) };
+  assertEquals(toPcm(toWav(pcm), "audio/wav"), pcm);
+});
 
 function wav(channels = 1) {
   const bytes = new Uint8Array(44 + samples.length * 2);

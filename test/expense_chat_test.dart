@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rembo/core/data/app_state.dart';
 import 'package:rembo/core/data/local_backend.dart';
@@ -24,6 +25,7 @@ class _ChatBackend extends DemoBackend {
     return {
       'message': message,
       'reply': 'Le taxi est prêt à être relu.',
+      'voice': 'UklGRg==',
       'draft': <String, dynamic>{
         'id': '5d8356bf-45d7-4de9-b4ab-2837baf61f01',
         'supplier': 'Taxi',
@@ -60,6 +62,19 @@ void main() {
 
       await send('Taxi pour Atlas, 60 DH');
       expect(find.text('Le taxi est prêt à être relu.'), findsOneWidget);
+      expect(find.text('REMBO'), findsOneWidget);
+      expect(find.text('Écouter la réponse'), findsOneWidget);
+      const channel = MethodChannel('rembo/chat_audio');
+      final calls = <MethodCall>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => calls.add(call),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.tap(find.text('Écouter la réponse'));
+      await tester.pumpAndSettle();
+      expect(calls.single.method, 'play');
       expect(state.mine, hasLength(before));
 
       await send('Quel est le délai ?');

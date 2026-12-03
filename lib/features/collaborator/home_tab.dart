@@ -52,7 +52,7 @@ class HomeTab extends StatelessWidget {
           _Callout(
             key: const ValueKey('home-expense-chat'),
             icon: Icons.chat_outlined,
-            text: tr('Assistant dépenses'),
+            text: 'REMBO',
             onTap: () => Navigator.of(context).pushNamed(AppRoutes.expenseChat),
           ),
         if (state.loadError != null) ...[

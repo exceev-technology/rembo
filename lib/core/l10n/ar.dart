@@ -4,7 +4,9 @@
 library;
 
 const arabic = <String, String>{
-  'Assistant dépenses': 'مساعد المصاريف',
+  'Écouter la réponse': 'الاستماع إلى الرد',
+  'Impossible de lire la réponse vocale.': 'تعذر تشغيل الرد الصوتي.',
+  'La transcription audio n’est pas activée.': 'النسخ الصوتي غير مفعّل.',
   'Assistant indisponible': 'المساعد غير متاح',
   'Impossible de vérifier la liaison WhatsApp.': 'تعذر التحقق من ربط واتساب.',
   'La transcription Whisper n’est pas activée.':

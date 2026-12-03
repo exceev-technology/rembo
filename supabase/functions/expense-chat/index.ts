@@ -1,11 +1,12 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { decodeBase64 } from "jsr:@std/encoding@1/base64";
+import { decodeBase64, encodeBase64 } from "jsr:@std/encoding@1/base64";
 import {
   engine,
   isGeminiNative,
   patiently,
   transcribeAudio,
 } from "../_shared/engines.ts";
+import { say, speechEngine, toWav } from "../_shared/speech.ts";
 import {
   applyUpdate,
   asTitle,
@@ -20,6 +21,7 @@ import {
   langOf,
   nextStep,
   phrase,
+  same,
 } from "../whatsapp-webhook/phrases.ts";
 
 const env = (name: string) => Deno.env.get(name) ?? "";
@@ -90,14 +92,19 @@ async function handle(request: Request): Promise<Response> {
     (env("CHAT_USE_RECEIPT_ENGINE") === "true" ? engine("RECEIPT") : null);
   if (!model) return json({ error: "not_configured" }, 503);
   const hasAudio = body.audio !== undefined;
-  const whisper = hasAudio ? engine("CHAT_TRANSCRIBE") : null;
+  const listener = hasAudio
+    ? engine("CHAT_TRANSCRIBE") ??
+      (env("CHAT_USE_TRANSCRIBE_ENGINE") === "true"
+        ? engine("TRANSCRIBE")
+        : null)
+    : null;
   let bytes: Uint8Array<ArrayBuffer> | undefined;
   const mime = small(body.mime, 30);
   let message = small(body.message, MAX_MESSAGE_LENGTH + 1);
   let lang: Lang = body.language === "ar" ? "ar" : "fr";
   if (hasAudio) {
-    if (!whisper || isGeminiNative(whisper.base)) {
-      return json({ error: "whisper_not_configured" }, 503);
+    if (!listener) {
+      return json({ error: "audio_not_configured" }, 503);
     }
     if (
       typeof body.audio !== "string" || !AUDIO_TYPES.has(mime) ||
@@ -132,11 +139,16 @@ async function handle(request: Request): Promise<Response> {
   if (quotaError) return json({ error: "server" }, 500);
   if (!quota) return json({ error: "daily_limit" }, 429);
 
-  if (bytes && whisper) {
+  if (bytes && listener) {
     try {
       const heard = await patiently(
-        whisper,
-        (e) => transcribeAudio(e, bytes!, mime),
+        listener,
+        (e) =>
+          transcribeAudio(
+            e,
+            bytes!,
+            isGeminiNative(e.base) && mime === "audio/mp4" ? "audio/m4a" : mime,
+          ),
         800,
         25_000,
       );
@@ -170,25 +182,51 @@ async function handle(request: Request): Promise<Response> {
   );
   if (!result) return json({ error: "assistant_unavailable" }, 503);
 
+  const respond = async (
+    answer: { text: string; spoken: string },
+    proposal: Draft | null,
+  ) => {
+    const speaker = hasAudio ? speechEngine() : null;
+    let voice: string | undefined;
+    if (speaker && answer.spoken.length <= 600) {
+      try {
+        const pcm = await patiently(
+          speaker,
+          (e) => say(e, answer.spoken),
+          800,
+          15_000,
+        );
+        if (pcm.samples.length <= pcm.rate * 30) {
+          voice = encodeBase64(toWav(pcm));
+        }
+      } catch {
+        // The text remains available if synthesis is out of quota or down.
+      }
+    }
+    return json({ message, draft: proposal, reply: answer.text, voice });
+  };
+
   if (result.intent === "other") {
-    return json({
-      message,
+    if (result.lookup) {
+      return json({ message, draft, lookup: result.lookup, reply: "" });
+    }
+    return respond(
+      result.reply ? same(result.reply) : phrase("other", lang),
       draft,
-      lookup: result.lookup,
-      reply: result.lookup ? "" : result.reply ?? phrase("other", lang).text,
-    });
+    );
   }
   if (result.intent === "cancel") {
-    return json({
-      message,
-      draft: null,
-      reply: lang === "ar"
-        ? "ألغيت المسودة في المحادثة."
-        : "Le brouillon de cette conversation est annulé.",
-    });
+    return respond(
+      same(
+        lang === "ar"
+          ? "ألغيت المسودة في المحادثة."
+          : "Le brouillon de cette conversation est annulé.",
+      ),
+      null,
+    );
   }
   if (result.intent === "nothingPending") {
-    return json({ message, draft, reply: phrase("nothingPending", lang).text });
+    return respond(phrase("nothingPending", lang), draft);
   }
   const empty = readDraft({})!;
   draft = result.fields
@@ -197,13 +235,10 @@ async function handle(request: Request): Promise<Response> {
       result.fields,
     )
     : empty;
-  return json({
-    message,
+  return respond(
+    nextStep(draft, lang, result.reply ?? "", result.clarification, "app"),
     draft,
-    reply:
-      nextStep(draft, lang, result.reply ?? "", result.clarification, "app")
-        .text,
-  });
+  );
 }
 
 if (import.meta.main) Deno.serve(handle);

@@ -453,8 +453,8 @@ class SupabaseBackend extends RemboBackend {
       final details = error.details;
       final code = details is Map<String, dynamic> ? details['error'] : null;
       throw RemboException(switch (code) {
-        'whisper_not_configured' =>
-          'La transcription Whisper n’est pas activée.',
+        'whisper_not_configured' ||
+        'audio_not_configured' => 'La transcription audio n’est pas activée.',
         'unheard' || 'transcription' => 'Impossible de transcrire cet audio.',
         'daily_limit' => 'La limite quotidienne de l’assistant est atteinte.',
         'message' ||
@@ -464,7 +464,7 @@ class SupabaseBackend extends RemboBackend {
       });
     }
     throw const RemboException('Assistant indisponible');
-  }, timeout: const Duration(seconds: 45));
+  }, timeout: const Duration(seconds: 60));
 
   @override
   Future<String?> receiptUrl(Expense expense) async {

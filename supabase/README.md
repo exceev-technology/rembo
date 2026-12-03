@@ -181,7 +181,7 @@ Le service d’envoi intégré de Supabase n’envoie que quelques e-mails par h
 
 ### Assistant de dépenses dans l’application
 
-L’écran Assistant dépenses propose un brouillon à relire dans le formulaire
+L’écran REMBO propose un brouillon à relire dans le formulaire
 existant. Il peut aussi afficher les règles de remboursement configurées et
 l’état des dépenses de la personne connectée. Le fil de chat vit dans l’écran
 pendant cette première version.
@@ -191,11 +191,16 @@ Déployer `expense-chat` et configurer `CHAT_API_URL`, `CHAT_API_KEY` et
 `CHAT_USE_RECEIPT_ENGINE=true` permet de réutiliser le moteur configuré.
 L’assistant partage le quota de lectures serveur associé au compte.
 
-Pour joindre un audio au chat, configurer un moteur Whisper via
+Pour joindre un audio au chat sur le projet de démonstration, activer
+`CHAT_USE_TRANSCRIBE_ENGINE=true` pour réutiliser Gemini et sa clé existante.
+Si `SPEECH_MODEL` est configuré, une réponse conversationnelle à un audio
+peut aussi être écoutée dans le chat. La réponse écrite reste disponible
+lorsque la voix échoue ou quand le chat affiche des données de REMBO.
+
+Pour utiliser un autre moteur de transcription, configurer par exemple Whisper via
 `CHAT_TRANSCRIBE_API_URL`, `CHAT_TRANSCRIBE_MODEL` et
 `CHAT_TRANSCRIBE_API_KEY`. Par exemple, pour des données fictives, utiliser
 `https://api.groq.com/openai/v1`, le modèle `whisper-large-v3` et
 `CHAT_TRANSCRIBE_SHARED_ENGINE=fictitious-data-only`. Définir les clés dans
-les secrets Supabase. Le moteur Whisper transcrit l’audio. L’écran du chat
-affiche la réponse en texte, tandis que le webhook WhatsApp garde son propre
-parcours de réponse vocale.
+les secrets Supabase. Whisper transcrit l’audio et Gemini produit la réponse
+vocale. Le webhook WhatsApp garde son propre parcours de réponse vocale.
