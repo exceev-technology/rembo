@@ -304,25 +304,10 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
       backgroundColor: RemboColors.background,
       appBar: AppBar(
         backgroundColor: RemboColors.card,
-        title: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: RemboColors.surface,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Icon(
-                Icons.chat_bubble_outline_rounded,
-                color: RemboColors.indigo,
-                size: 18,
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Text('REMBO', style: RemboText.title),
-          ],
+        title: const RemboLogo(
+          key: ValueKey('chat-brand-mark'),
+          size: 36,
+          showWordmark: false,
         ),
         shape: const Border(bottom: BorderSide(color: RemboColors.border)),
         automaticallyImplyLeading: !widget.panel,

@@ -10,7 +10,7 @@ class RemboLogo extends StatelessWidget {
   static const asset = 'assets/images/rembo_logo.png';
 
   /// Share of the image width taken by the « r » mark.
-  static const _markWidth = 0.245;
+  static const _markWidth = 0.16;
 
   @override
   Widget build(BuildContext context) {

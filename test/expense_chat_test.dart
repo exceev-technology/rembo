@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rembo/core/data/app_state.dart';
 import 'package:rembo/core/data/local_backend.dart';
+import 'package:rembo/core/widgets/rembo_logo.dart';
 import 'package:rembo/features/chat/expense_chat_screen.dart';
 import 'package:rembo/features/expenses/expense_form_screen.dart';
 
@@ -91,7 +92,17 @@ void main() {
       final fullHistory = state.chat.active!.turns;
       expect(fullHistory, hasLength(18));
       expect(fullHistory.first['body'], 'Ce taxi est pour Atlas');
-      expect(find.text('REMBO'), findsOneWidget);
+      final brand = find.byKey(const ValueKey('chat-brand-mark'));
+      expect(tester.widget<RemboLogo>(brand).showWordmark, isFalse);
+      expect(find.text('REMBO'), findsNothing);
+      expect(
+        find.byTooltip('Historique des conversations').hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip('Nouvelle conversation').hitTestable(),
+        findsOneWidget,
+      );
       expect(find.text('Écouter la réponse'), findsOneWidget);
       const channel = MethodChannel('rembo/chat_audio');
       final calls = <MethodCall>[];
