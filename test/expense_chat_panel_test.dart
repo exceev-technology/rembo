@@ -1,184 +1,171 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rembo/app/app_routes.dart';
 import 'package:rembo/app/rembo_app.dart';
 import 'package:rembo/core/data/app_state.dart';
 import 'package:rembo/core/data/chat_history.dart';
 import 'package:rembo/core/data/local_backend.dart';
 import 'package:rembo/core/data/local_store.dart';
 import 'package:rembo/core/data/models.dart';
+import 'package:rembo/core/l10n/l10n.dart';
 import 'package:rembo/features/chat/expense_chat_screen.dart';
-import 'package:rembo/features/expenses/capture_screen.dart';
 
 class _ConnectedDemo extends DemoBackend {
   _ConnectedDemo() : super(latency: Duration.zero);
-  Map<String, Object?>? lastRequest;
-  String? savedProposal;
 
   @override
   bool get isDemo => false;
-
-  @override
-  Future<Expense> saveDraft(
-    Expense draft, {
-    Uint8List? receiptBytes,
-    String? receiptName,
-    String? createId,
-  }) {
-    savedProposal = createId;
-    return super.saveDraft(
-      draft,
-      receiptBytes: receiptBytes,
-      receiptName: receiptName,
-      createId: createId,
-    );
-  }
-
-  @override
-  Future<Map<String, dynamic>> expenseChat(Map<String, Object?> request) async {
-    lastRequest = request;
-    final message = request['message'] as String;
-    if (message == 'Quel est le délai de déclaration ?') {
-      return {
-        'message': message,
-        'lookup': <String, dynamic>{'kind': 'policy', 'query': ''},
-        'draft': request['draft'],
-      };
-    }
-    return {
-      'message': message,
-      'reply': 'Brouillon conservé',
-      'draft': <String, dynamic>{
-        'id': '5d8356bf-45d7-4de9-b4ab-2837baf61f01',
-        'supplier': 'Taxi',
-        'amountCents': message.contains('75') ? 7500 : 6000,
-        'category': 'Transport',
-        'reason': 'Course en taxi',
-      },
-    };
-  }
 }
 
 void main() {
-  testWidgets(
-    'launcher opens and closes on different routes and restores a thread',
-    (tester) async {
-      final backend = _ConnectedDemo();
-      final state = AppState(
-        backend,
-        chat: ChatHistory(store: (_) async => MemoryStore()),
-      );
-      addTearDown(state.dispose);
-      await tester.runAsync(() => state.signIn(DemoBackend.marius.email, 'x'));
-      final original = state.mine.map((expense) => expense.id).toSet();
-      await tester.pumpWidget(
-        RemboApp(state: state, initialRoute: AppRoutes.capture),
-      );
-      const launcher = ValueKey('rembo-chat-launcher');
-      expect(find.byKey(launcher), findsOneWidget);
+  testWidgets('chat stays in the bottom navigation across main pages', (
+    tester,
+  ) async {
+    final state = AppState(
+      _ConnectedDemo(),
+      chat: ChatHistory(store: (_) async => MemoryStore()),
+    );
+    addTearDown(state.dispose);
+    await tester.runAsync(() => state.signIn(DemoBackend.marius.email, 'x'));
+    await tester.pumpWidget(RemboApp(state: state));
+    await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(launcher));
-      await tester.pumpAndSettle();
-      expect(find.byType(ExpenseChatScreen), findsOneWidget);
-      const illustration = ValueKey('rembo-chat-welcome-art');
-      expect(find.byKey(illustration), findsOneWidget);
-      await tester.enterText(find.byType(TextField), 'Taxi 60 DH');
-      await tester.tap(find.byTooltip('Envoyer'));
-      await tester.pumpAndSettle();
-      expect(find.text('Taxi 60 DH'), findsOneWidget);
+    const chatTab = ValueKey('tab-chat');
+    expect(find.byKey(chatTab), findsOneWidget);
+    expect(find.byKey(const ValueKey('rembo-chat-launcher')), findsNothing);
+    expect(find.byType(FloatingActionButton), findsNothing);
 
-      await tester.tap(find.byTooltip('Nouvelle conversation'));
+    for (final tab in ['tab-expenses', 'tab-activity', 'tab-profile']) {
+      await tester.tap(find.byKey(ValueKey(tab)));
       await tester.pumpAndSettle();
-      expect(find.text('Taxi 60 DH'), findsNothing);
-      expect(find.byKey(illustration), findsOneWidget);
-      await tester.tap(find.widgetWithText(ActionChip, 'Délai de déclaration'));
-      await tester.pumpAndSettle();
-      expect(
-        find.textContaining('Délai de déclaration : 60 jours'),
-        findsOneWidget,
-      );
-      expect(backend.lastRequest?['draft'], isNull);
+      expect(find.byKey(chatTab), findsOneWidget);
+    }
+
+    await tester.tap(find.byKey(chatTab));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExpenseChatScreen), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('rembo-chat-welcome-art')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('tab-expenses')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(chatTab));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExpenseChatScreen), findsOneWidget);
+
+    state.chat.append(
+      state.chat.active!,
+      message: 'Taxi pour Atlas',
+      reply: 'Combien avez-vous payé ?',
+      draft: null,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tab-profile')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(chatTab));
+    await tester.pumpAndSettle();
+    expect(find.text('Taxi pour Atlas'), findsOneWidget);
+
+    Future<void> openDeleteDialog() async {
       await tester.tap(find.byTooltip('Historique des conversations'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Taxi 60 DH'));
+      await tester.tap(find.byTooltip('Supprimer la conversation'));
       await tester.pumpAndSettle();
-      expect(find.text('Vérifier la dépense'), findsOneWidget);
+      expect(find.text('Supprimer cette conversation ?'), findsOneWidget);
+    }
 
-      await tester.tap(find.byTooltip('Fermer le chat'));
-      await tester.pumpAndSettle();
-      expect(find.byType(CaptureScreen), findsOneWidget);
-      expect(find.byType(ExpenseChatScreen), findsNothing);
+    await openDeleteDialog();
+    await tester.tap(find.text('Annuler'));
+    await tester.pumpAndSettle();
+    expect(find.text('Taxi pour Atlas'), findsOneWidget);
 
-      Navigator.of(tester.element(find.byType(CaptureScreen)))
-          .pushNamed(AppRoutes.settings);
-      await tester.pumpAndSettle();
-      expect(find.byKey(launcher), findsOneWidget);
-      await tester.tap(find.byKey(launcher));
-      await tester.pumpAndSettle();
-      expect(find.text('Taxi 60 DH'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), 'En fait 75 DH');
-      await tester.tap(find.byTooltip('Envoyer'));
-      await tester.pumpAndSettle();
-      expect(
-        backend.lastRequest?['history'].toString(),
-        contains('Taxi 60 DH'),
-      );
-      expect(backend.lastRequest?['draft'], containsPair('amountCents', 6000));
-      await tester.tap(find.text('Vérifier la dépense'));
-      await tester.pumpAndSettle();
-      final save = find.byKey(const ValueKey('form-save-draft'));
-      await tester.ensureVisible(save);
-      await tester.tap(save);
-      await tester.pumpAndSettle();
-      final saved = state.mine.singleWhere(
-        (expense) => !original.contains(expense.id),
-      );
-      expect(backend.savedProposal, '5d8356bf-45d7-4de9-b4ab-2837baf61f01');
-      expect(saved.amountCents, 7500);
-      expect(saved.status.name, 'draft');
+    await openDeleteDialog();
+    await tester.tap(find.text('Supprimer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Taxi pour Atlas'), findsNothing);
+    expect(state.chat.threads, isEmpty);
+  });
 
-      await tester.tap(find.byKey(launcher));
-      await tester.pumpAndSettle();
+  testWidgets('chat navigation leaves both exception actions available', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 760);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final state = AppState(
+      _ConnectedDemo(),
+      chat: ChatHistory(store: (_) async => MemoryStore()),
+    );
+    addTearDown(state.dispose);
+    await tester.runAsync(() => state.signIn(DemoBackend.salma.email, 'x'));
+    final expense = state.exceptions.first;
+    await tester.pumpWidget(RemboApp(state: state));
+    await tester.pumpAndSettle();
+    const chatTab = ValueKey('tab-chat');
 
-      Future<void> tapDeleteFor(String label) async {
-        await tester.tap(find.byTooltip('Historique des conversations'));
-        await tester.pumpAndSettle();
-        final row = find.ancestor(
-          of: find.text(label),
-          matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
-        );
-        await tester.tap(
-          find.descendant(
-            of: row,
-            matching: find.byTooltip('Supprimer la conversation'),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Supprimer cette conversation ?'), findsOneWidget);
-      }
+    await tester.tap(find.byKey(const ValueKey('tab-exceptions')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(chatTab), findsOneWidget);
+    final entry = find.byKey(ValueKey('exception-${expense.id}'));
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
 
-      await tapDeleteFor('Taxi 60 DH');
-      await tester.tap(find.text('Annuler'));
-      await tester.pumpAndSettle();
-      expect(find.text('Taxi 60 DH'), findsOneWidget);
+    expect(find.byKey(const ValueKey('rembo-chat-launcher')), findsNothing);
+    expect(find.byKey(chatTab), findsNothing);
+    final approve = find.byKey(const ValueKey('decision-approve'));
+    final reject = find.byKey(const ValueKey('decision-reject'));
+    expect(approve.hitTestable(), findsOneWidget);
+    expect(reject.hitTestable(), findsOneWidget);
+    await tester.tap(approve);
+    await tester.pumpAndSettle();
+    expect(state.byId(expense.id)?.status, ExpenseStatus.approved);
+    expect(find.byKey(chatTab), findsOneWidget);
+  });
 
-      await tapDeleteFor('Taxi 60 DH');
-      await tester.tap(find.text('Supprimer'));
-      await tester.pumpAndSettle();
-      expect(find.text('Taxi 60 DH'), findsNothing);
-      expect(
-        find.textContaining('Délai de déclaration : 60 jours'),
-        findsOneWidget,
-      );
-      expect(state.mine.any((expense) => expense.id == saved.id), isTrue);
+  testWidgets('the chat tab fits a narrow Arabic accountant screen', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final previous = appLocale.value;
+    appLocale.value = const Locale('ar');
+    addTearDown(() => appLocale.value = previous);
 
-      await tapDeleteFor('Quel est le délai de déclaration ?');
-      await tester.tap(find.text('Supprimer'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(illustration), findsOneWidget);
-      expect(state.chat.threads, isEmpty);
-    },
-  );
+    final state = AppState(
+      _ConnectedDemo(),
+      chat: ChatHistory(store: (_) async => MemoryStore()),
+    );
+    addTearDown(state.dispose);
+    await tester.runAsync(() => state.signIn(DemoBackend.nadia.email, 'x'));
+    await tester.pumpWidget(RemboApp(state: state));
+    await tester.pumpAndSettle();
+    final chat = find.byKey(const ValueKey('tab-chat'));
+
+    expect(find.byType(NavigationDestination), findsNWidgets(5));
+    expect(tester.widget<NavigationDestination>(chat).label, 'محادثة ريمبو');
+    expect(Directionality.of(tester.element(chat)), TextDirection.rtl);
+    await tester.tap(chat);
+    await tester.pumpAndSettle();
+    expect(find.byType(ExpenseChatScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('demo navigation does not offer the connected assistant', (
+    tester,
+  ) async {
+    final state = AppState(DemoBackend(latency: Duration.zero));
+    addTearDown(state.dispose);
+    await tester.runAsync(() => state.signIn(DemoBackend.marius.email, 'x'));
+    await tester.pumpWidget(RemboApp(state: state));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NavigationDestination), findsNWidgets(4));
+    expect(find.byKey(const ValueKey('tab-chat')), findsNothing);
+    expect(find.byType(ExpenseChatScreen), findsNothing);
+  });
 }

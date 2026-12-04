@@ -150,7 +150,10 @@ void main() {
       findsOneWidget,
     );
     await _type(tester, 'reset-password', 'Nouveau#2026');
-    await _tap(tester, 'reset-confirm');
+    await tester.tap(find.byKey(const ValueKey('reset-confirm')));
+    // The welcome animation keeps scheduling frames after navigation.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(_server.newPassword, 'Nouveau#2026');
     expect(state.user?.email, DemoBackend.marius.email);
   });

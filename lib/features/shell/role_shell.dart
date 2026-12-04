@@ -6,6 +6,7 @@ import '../accountant/export_tab.dart';
 import '../accountant/overview_tab.dart';
 import '../collaborator/expenses_tab.dart';
 import '../collaborator/home_tab.dart';
+import '../chat/expense_chat_screen.dart';
 import '../common/activity_tab.dart';
 import '../common/profile_tab.dart';
 import '../manager/exceptions_tab.dart';
@@ -30,6 +31,7 @@ enum ShellTab {
   exceptions,
   exports,
   activity,
+  chat,
   profile,
 }
 
@@ -92,6 +94,12 @@ class _RoleShellState extends State<RoleShell>
     Icons.person_outline_rounded,
     Icons.person_rounded,
   );
+  static const _chat = _TabSpec(
+    ShellTab.chat,
+    'Chat REMBO',
+    Icons.chat_bubble_outline_rounded,
+    Icons.chat_bubble_rounded,
+  );
 
   static List<_TabSpec> _tabsOf(UserRole role) => switch (role) {
     UserRole.employee => const [_home, _expenses, _activity, _profile],
@@ -131,6 +139,7 @@ class _RoleShellState extends State<RoleShell>
     ShellTab.exceptions => const ExceptionsTab(),
     ShellTab.exports => const ExportTab(),
     ShellTab.activity => const ActivityTab(),
+    ShellTab.chat => const ExpenseChatScreen(),
     ShellTab.profile => const ProfileTab(),
   };
 
@@ -144,7 +153,9 @@ class _RoleShellState extends State<RoleShell>
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    _tabs = _tabsOf(state.role);
+    final chatAvailable =
+        state.user?.companyId != null && !state.isLocal && !state.isDemo;
+    _tabs = [..._tabsOf(state.role), if (chatAvailable) _chat];
     return ShellTabs(
       notifier: _index,
       child: ValueListenableBuilder<int>(
