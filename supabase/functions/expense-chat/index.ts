@@ -60,7 +60,7 @@ export function readDraft(value: unknown): Draft | null {
   };
 }
 
-async function handle(request: Request): Promise<Response> {
+export async function handle(request: Request): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method" }, 405);
   const authorization = request.headers.get("authorization");
   if (!authorization) return json({ error: "unauthenticated" }, 401);

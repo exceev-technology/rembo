@@ -265,14 +265,9 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
       backgroundColor: RemboColors.background,
       appBar: AppBar(
         backgroundColor: RemboColors.card,
-        title: const Text('REMBO', style: RemboText.subtitle),
-        leading: widget.panel
-            ? IconButton(
-                tooltip: tr('Fermer le chat'),
-                icon: const Icon(Icons.close_rounded),
-                onPressed: () => Navigator.of(context).pop(),
-              )
-            : null,
+        title: const Text('REMBO', style: RemboText.title),
+        automaticallyImplyLeading: !widget.panel,
+        scrolledUnderElevation: 0,
         actions: [
           PopupMenuButton<ChatThread>(
             tooltip: tr('Historique des conversations'),
@@ -296,11 +291,17 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
           ),
           IconButton(
             tooltip: tr('Nouvelle conversation'),
-            icon: const Icon(Icons.edit_square),
+            icon: const Icon(Icons.edit_square, size: 22),
             onPressed: !sameAccount || !history.ready || turns.isEmpty
                 ? null
                 : () => _switchThread(history.start),
           ),
+          if (widget.panel)
+            IconButton(
+              tooltip: tr('Fermer le chat'),
+              icon: const Icon(Icons.close_rounded),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
         ],
       ),
       body: SafeArea(
@@ -360,33 +361,39 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
                   label: Text(tr('Vérifier la dépense')),
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    onPressed: canSend ? () => _send(audio: true) : null,
-                    tooltip: tr('Joindre un audio'),
-                    icon: const Icon(Icons.attach_file_rounded),
-                  ),
-                  Expanded(
-                    child: TextField(
-                      controller: _input,
-                      enabled: canSend,
-                      maxLines: 3,
-                      minLines: 1,
-                      decoration: InputDecoration(
-                        hintText: tr('Votre message'),
+            DecoratedBox(
+              decoration: const BoxDecoration(
+                color: RemboColors.card,
+                border: Border(top: BorderSide(color: RemboColors.border)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 10, 14, 10),
+                child: Row(
+                  children: [
+                    IconButton(
+                      onPressed: canSend ? () => _send(audio: true) : null,
+                      tooltip: tr('Joindre un audio'),
+                      icon: const Icon(Icons.attach_file_rounded),
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: _input,
+                        enabled: canSend,
+                        maxLines: 3,
+                        minLines: 1,
+                        decoration: InputDecoration(
+                          hintText: tr('Votre message'),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    onPressed: canSend ? () => _send() : null,
-                    tooltip: tr('Envoyer'),
-                    icon: const Icon(Icons.arrow_upward_rounded),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      onPressed: canSend ? () => _send() : null,
+                      tooltip: tr('Envoyer'),
+                      icon: const Icon(Icons.arrow_upward_rounded),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -402,35 +409,54 @@ class _ChatWelcome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 20),
+    padding: const EdgeInsets.symmetric(vertical: 12),
     child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const CircleAvatar(
-          backgroundColor: RemboColors.surface,
-          foregroundColor: RemboColors.indigo,
-          child: Icon(Icons.auto_awesome_rounded),
+        Image.asset(
+          'assets/images/art_chat_welcome.webp',
+          key: const ValueKey('rembo-chat-welcome-art'),
+          height: 154,
+          width: 200,
+          fit: BoxFit.contain,
+          excludeFromSemantics: true,
         ),
-        const SizedBox(height: 12),
-        Text(tr('Comment puis-je vous aider ?'), style: RemboText.subtitle),
+        const SizedBox(height: 14),
+        Text(
+          tr('Comment puis-je vous aider ?'),
+          style: RemboText.title,
+          textAlign: TextAlign.center,
+        ),
         const SizedBox(height: 6),
         Text(
           tr(
             'Décrivez une dépense ou posez une question sur vos remboursements.',
           ),
           style: RemboText.body,
+          textAlign: TextAlign.center,
         ),
         const SizedBox(height: 12),
         Wrap(
+          alignment: WrapAlignment.center,
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final prompt in [
-              tr('Quel est le délai de déclaration ?'),
-              tr('Où en sont mes dépenses ?'),
+            for (final (label, prompt, icon) in [
+              (
+                tr('Délai de déclaration'),
+                tr('Quel est le délai de déclaration ?'),
+                Icons.calendar_today_outlined,
+              ),
+              (
+                tr('Mes dépenses'),
+                tr('Où en sont mes dépenses ?'),
+                Icons.layers_outlined,
+              ),
             ])
               ActionChip(
-                label: Text(prompt),
+                avatar: Icon(icon, size: 17, color: RemboColors.indigo),
+                side: BorderSide.none,
+                backgroundColor: RemboColors.surface,
+                label: Text(label, style: RemboText.caption),
                 onPressed: onPrompt == null ? null : () => onPrompt!(prompt),
               ),
           ],
