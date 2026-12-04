@@ -208,7 +208,7 @@ void main() {
       expect(fullHistory, hasLength(18));
       expect(fullHistory.first['body'], 'Ce taxi est pour Atlas');
       final brand = find.byKey(const ValueKey('chat-brand-mark'));
-      expect(tester.widget<RemboLogo>(brand).showWordmark, isFalse);
+      expect(tester.widget<RemboLogo>(brand).showWordmark, isTrue);
       expect(find.text('REMBO'), findsNothing);
       expect(
         find.byTooltip('Historique des conversations').hitTestable(),

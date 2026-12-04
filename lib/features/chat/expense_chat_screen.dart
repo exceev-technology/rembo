@@ -417,15 +417,23 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS);
     return Scaffold(
-      backgroundColor: RemboColors.card,
+      backgroundColor: RemboColors.background,
       appBar: AppBar(
-        backgroundColor: RemboColors.card,
-        title: const RemboLogo(
-          key: ValueKey('chat-brand-mark'),
-          size: 31,
-          showWordmark: false,
+        backgroundColor: Colors.transparent,
+        toolbarHeight: 66,
+        titleSpacing: 25,
+        actionsPadding: const EdgeInsetsDirectional.only(end: 16),
+        title: const RemboLogo(key: ValueKey('chat-brand-mark'), size: 25),
+        flexibleSpace: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
+            child: DecoratedBox(
+              decoration: _chatCard(24),
+              child: const SizedBox.expand(),
+            ),
+          ),
         ),
-        shape: const Border(bottom: BorderSide(color: RemboColors.border)),
         automaticallyImplyLeading: !widget.panel,
         scrolledUnderElevation: 0,
         actions: [
@@ -486,19 +494,24 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
             ),
         ],
       ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Expanded(
-              child: DecoratedBox(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [RemboColors.card, RemboColors.background],
-                  ),
-                ),
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: AlignmentDirectional(-0.85, -0.78),
+            radius: 1.12,
+            colors: [
+              Color(0xFFEAE3FF),
+              Color(0xFFF5F0FF),
+              RemboColors.background,
+            ],
+            stops: [0, 0.55, 1],
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              Expanded(
                 child: ListView.separated(
                   controller: _scroll,
                   reverse: turns.isNotEmpty,
@@ -532,52 +545,57 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
                   },
                 ),
               ),
-            ),
-            if (sameAccount && (history.storageFailed || _error != null))
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(
-                  _error ??
-                      tr(
-                        'L’historique ne peut pas être enregistré sur cet appareil.',
-                      ),
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+              if (sameAccount && (history.storageFailed || _error != null))
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    _error ??
+                        tr(
+                          'L’historique ne peut pas être enregistré sur cet appareil.',
+                        ),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                 ),
+              if (busy || !history.ready) const LinearProgressIndicator(),
+              if (sameAccount && thread?.draft != null && state.canDeclare)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                  decoration: _chatCard(22),
+                  child: TextButton.icon(
+                    onPressed: busy ? null : () => _review(state),
+                    icon: const Icon(Icons.receipt_long_outlined, size: 19),
+                    label: Text(tr('Vérifier la dépense')),
+                  ),
+                ),
+              _ChatComposer(
+                controller: _input,
+                enabled: ready && !_changingRecording,
+                recording: _recording,
+                showMicrophone: supportsMicrophone,
+                onRecord: canSend && widget.active ? _startRecording : null,
+                onCancelRecording: _changingRecording ? null : _cancelRecording,
+                onSendRecording: _changingRecording
+                    ? null
+                    : () => _finishRecording(send: true),
+                onSend: canSend ? () => _send() : null,
               ),
-            if (busy || !history.ready) const LinearProgressIndicator(),
-            if (sameAccount && thread?.draft != null && state.canDeclare)
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                decoration: BoxDecoration(
-                  color: RemboColors.surface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: RemboColors.border),
-                ),
-                child: TextButton.icon(
-                  onPressed: busy ? null : () => _review(state),
-                  icon: const Icon(Icons.receipt_long_outlined, size: 19),
-                  label: Text(tr('Vérifier la dépense')),
-                ),
-              ),
-            _ChatComposer(
-              controller: _input,
-              enabled: ready && !_changingRecording,
-              recording: _recording,
-              showMicrophone: supportsMicrophone,
-              onRecord: canSend && widget.active ? _startRecording : null,
-              onCancelRecording: _changingRecording ? null : _cancelRecording,
-              onSendRecording: _changingRecording
-                  ? null
-                  : () => _finishRecording(send: true),
-              onSend: canSend ? () => _send() : null,
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
+
+BoxDecoration _chatCard(double radius) => BoxDecoration(
+  color: RemboColors.card,
+  border: Border.all(color: RemboColors.border),
+  borderRadius: BorderRadius.circular(radius),
+  boxShadow: RemboElevation.card,
+);
 
 class _ChatComposer extends StatelessWidget {
   const _ChatComposer({
@@ -606,13 +624,11 @@ class _ChatComposer extends StatelessWidget {
       borderRadius: BorderRadius.circular(18),
       borderSide: const BorderSide(color: RemboColors.border),
     );
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        color: RemboColors.card,
-        border: Border(top: BorderSide(color: RemboColors.border)),
-      ),
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      decoration: _chatCard(28),
       child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 14, 8),
+        padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
@@ -717,10 +733,11 @@ class _ChatWelcome extends StatelessWidget {
           gradient: const LinearGradient(
             begin: AlignmentDirectional.topStart,
             end: AlignmentDirectional.bottomEnd,
-            colors: [RemboColors.surface, Color(0xFFF6F2FF)],
+            colors: [RemboColors.card, Color(0xFFF2EBFF)],
           ),
           border: Border.all(color: RemboColors.border),
-          borderRadius: BorderRadius.circular(26),
+          borderRadius: BorderRadius.circular(32),
+          boxShadow: RemboElevation.card,
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
@@ -767,24 +784,30 @@ class _ChatWelcome extends StatelessWidget {
       ])
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              backgroundColor: RemboColors.card,
-              foregroundColor: RemboColors.indigo,
-              side: const BorderSide(color: RemboColors.border),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
+          child: DecoratedBox(
+            decoration: _chatCard(22),
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                backgroundColor: RemboColors.card,
+                foregroundColor: RemboColors.indigo,
+                side: BorderSide.none,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(22),
+                ),
               ),
-            ),
-            onPressed: onPrompt == null ? null : () => onPrompt!(prompt),
-            child: Row(
-              children: [
-                Icon(icon, size: 19),
-                const SizedBox(width: 12),
-                Expanded(child: Text(label, style: RemboText.subtitle)),
-                const Icon(Icons.chevron_right_rounded, size: 20),
-              ],
+              onPressed: onPrompt == null ? null : () => onPrompt!(prompt),
+              child: Row(
+                children: [
+                  Icon(icon, size: 19),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(label, style: RemboText.subtitle)),
+                  const Icon(Icons.arrow_forward_ios_rounded, size: 15),
+                ],
+              ),
             ),
           ),
         ),
@@ -817,11 +840,12 @@ class _MessageBubble extends StatelessWidget {
           decoration: BoxDecoration(
             color: person ? RemboColors.indigo : RemboColors.card,
             border: person ? null : Border.all(color: RemboColors.border),
+            boxShadow: RemboElevation.card,
             borderRadius: BorderRadiusDirectional.only(
-              topStart: const Radius.circular(20),
-              topEnd: const Radius.circular(20),
-              bottomStart: Radius.circular(person ? 20 : 6),
-              bottomEnd: Radius.circular(person ? 6 : 20),
+              topStart: const Radius.circular(27),
+              topEnd: const Radius.circular(27),
+              bottomStart: Radius.circular(person ? 27 : 13),
+              bottomEnd: Radius.circular(person ? 13 : 27),
             ),
           ),
           child: Padding(
@@ -836,25 +860,7 @@ class _MessageBubble extends StatelessWidget {
                     style: RemboText.body.copyWith(color: Colors.white),
                   )
                 else ...[
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ExcludeSemantics(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: RemboColors.surface,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Padding(
-                            padding: EdgeInsets.all(6),
-                            child: RemboLogo(size: 15, showWordmark: false),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Text('Rembo', style: RemboText.subtitle),
-                    ],
-                  ),
+                  const RemboLogo(size: 17),
                   const SizedBox(height: 10),
                   _ReplyContent(body),
                 ],
