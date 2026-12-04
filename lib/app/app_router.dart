@@ -6,6 +6,7 @@ import '../features/auth/forgot_password_screen.dart';
 import '../features/auth/login_screen.dart';
 import '../features/auth/signup_screen.dart';
 import '../features/common/profile_tab.dart';
+import '../features/chat/expense_chat_screen.dart';
 import '../features/expenses/capture_screen.dart';
 import '../features/expenses/expense_form_screen.dart';
 import '../features/manager/rules_screen.dart';
@@ -44,6 +45,7 @@ abstract final class AppRouter {
     AppRoutes.manager: (_) => const RoleShell(initialTab: 1),
     AppRoutes.accountant: (_) => const RoleShell(initialTab: 1),
     AppRoutes.capture: (_) => const CaptureScreen(),
+    AppRoutes.expenseChat: (_) => const ExpenseChatScreen(),
     AppRoutes.review: (_) => const ExpenseFormScreen(),
     AppRoutes.team: (_) => const TeamScreen(),
     AppRoutes.rules: (_) => const RulesScreen(),

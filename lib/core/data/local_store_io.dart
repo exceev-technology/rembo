@@ -55,12 +55,16 @@ class FileStore implements LocalStore {
 
 /// The app's files, encrypted with a key kept in the phone's key store
 /// (Android Keystore, iOS Keychain).
-Future<LocalStore?> openDeviceStore() async {
+Future<LocalStore?> openDeviceStore({
+  String namespace = 'rembo',
+  bool requireEncryption = false,
+}) async {
   final base = await getApplicationSupportDirectory();
-  final files = FileStore(Directory('${base.path}/rembo'));
+  final files = FileStore(Directory('${base.path}/$namespace'));
   try {
     return EncryptedStore(files, await _deviceKey());
   } catch (e, st) {
+    if (requireEncryption) rethrow;
     // No key store on this device (rare): the data stays as before.
     logFailure('no key store: local data kept unencrypted', e, st);
     return files;

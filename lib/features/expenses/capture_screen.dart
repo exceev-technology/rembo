@@ -149,7 +149,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
               title: tr('Envoyer par WhatsApp'),
               hint: tr('Un message vocal ou une photo suffit.'),
               icon: Icons.chat_outlined,
-              onTap: () => showWhatsAppSheet(context),
+              onTap: () => openWhatsAppForExpense(context),
             ),
           _Way(
             key: const ValueKey('capture-manual'),

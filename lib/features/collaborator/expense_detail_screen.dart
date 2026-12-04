@@ -113,7 +113,7 @@ class ExpenseDetailScreen extends StatelessWidget {
               : tr('Dépense de {employeeName}', {
                   'employeeName': e.employeeName,
                 }),
-          title: e.reason.isEmpty ? e.title : e.reason,
+          title: e.fromWhatsApp || e.reason.isEmpty ? e.title : e.reason,
           below: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

@@ -31,9 +31,12 @@ class SupabaseBackend extends RemboBackend {
 
   /// Runs a request and turns every failure into a [RemboException] with
   /// a message the person can read.
-  Future<T> _guard<T>(Future<T> Function() request) async {
+  Future<T> _guard<T>(
+    Future<T> Function() request, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
     try {
-      return await request().timeout(const Duration(seconds: 30));
+      return await request().timeout(timeout);
     } on RemboException {
       rethrow;
     } on AuthRetryableFetchException {
@@ -433,6 +436,36 @@ class SupabaseBackend extends RemboBackend {
       return null; // No reading: the person types the values.
     }
   }
+
+  @override
+  Future<Map<String, dynamic>> expenseChat(
+    Map<String, Object?> request,
+  ) => _guard(() async {
+    try {
+      final result = await _client.functions.invoke(
+        'expense-chat',
+        body: request,
+      );
+      if (result.data case final Map<String, dynamic> data) {
+        return data;
+      }
+    } on FunctionException catch (error) {
+      final details = error.details;
+      final code = details is Map<String, dynamic> ? details['error'] : null;
+      throw RemboException(switch (code) {
+        'history_too_long' => 'Cette conversation est trop longue. Ouvrez une nouvelle conversation pour continuer.',
+        'whisper_not_configured' ||
+        'audio_not_configured' => 'La transcription audio n’est pas activée.',
+        'unheard' || 'transcription' => 'Impossible de transcrire cet audio.',
+        'daily_limit' => 'La limite quotidienne de l’assistant est atteinte.',
+        'message' ||
+        'audio' ||
+        'size' => 'Le message est vide ou dépasse la taille autorisée.',
+        _ => 'Assistant indisponible',
+      });
+    }
+    throw const RemboException('Assistant indisponible');
+  }, timeout: const Duration(seconds: 60));
 
   @override
   Future<String?> receiptUrl(Expense expense) async {

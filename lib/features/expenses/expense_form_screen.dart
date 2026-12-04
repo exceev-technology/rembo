@@ -19,6 +19,7 @@ class ExpenseFormScreen extends StatefulWidget {
   const ExpenseFormScreen({
     super.key,
     this.expense,
+    this.initialDraft,
     this.receipt,
     this.reading,
     this.readerMissing = false,
@@ -27,6 +28,7 @@ class ExpenseFormScreen extends StatefulWidget {
 
   /// Existing draft or rejected expense; null for a new one.
   final Expense? expense;
+  final Expense? initialDraft;
   final PickedReceipt? receipt;
   final ReceiptReading? reading;
 
@@ -39,6 +41,7 @@ class ExpenseFormScreen extends StatefulWidget {
   static Future<void> open(
     BuildContext context, {
     Expense? expense,
+    Expense? initialDraft,
     PickedReceipt? receipt,
     ReceiptReading? reading,
     bool readerMissing = false,
@@ -48,6 +51,7 @@ class ExpenseFormScreen extends StatefulWidget {
     final route = MaterialPageRoute<void>(
       builder: (_) => ExpenseFormScreen(
         expense: expense,
+        initialDraft: initialDraft,
         receipt: receipt,
         reading: reading,
         readerMissing: readerMissing,
@@ -110,7 +114,9 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   bool _receiptDirty = false;
 
   /// Id of the row to create: a retried save never creates a second one.
-  final _createId = newUuid();
+  late final _createId = widget.initialDraft?.id.isNotEmpty == true
+      ? widget.initialDraft!.id
+      : newUuid();
 
   bool get _correcting => widget.expense?.status == ExpenseStatus.rejected;
 
@@ -121,7 +127,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     _receiptBytes = widget.receipt?.bytes;
     _receiptName = widget.receipt?.name;
     _receiptDirty = widget.receipt != null;
-    final e = widget.expense;
+    final e = widget.expense ?? widget.initialDraft;
     final r = widget.reading;
     if (e != null) {
       _supplier.text = e.supplier;

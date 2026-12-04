@@ -68,6 +68,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>REMBO utilise l'appareil photo pour photographier vos justificatifs.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>REMBO utilise le microphone pour enregistrer les messages vocaux du chat.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>REMBO accède à vos photos pour importer un justificatif.</string>
 </dict>

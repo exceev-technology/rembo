@@ -25,6 +25,39 @@ abstract final class RemboTheme {
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      switchTheme: SwitchThemeData(
+        thumbIcon: WidgetStateProperty.resolveWith(
+          (states) => Icon(
+            states.contains(WidgetState.selected)
+                ? Icons.check_rounded
+                : Icons.close_rounded,
+            size: 16,
+            color: states.contains(WidgetState.selected)
+                ? RemboColors.indigo
+                : Colors.white,
+          ),
+        ),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? RemboColors.border
+              : states.contains(WidgetState.selected)
+              ? Colors.white
+              : RemboColors.indigo,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? RemboColors.background
+              : states.contains(WidgetState.selected)
+              ? RemboColors.indigo
+              : RemboColors.surface,
+        ),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? RemboColors.border
+              : RemboColors.indigo,
+        ),
+        trackOutlineWidth: const WidgetStatePropertyAll(2),
+      ),
       scaffoldBackgroundColor: RemboColors.background,
       fontFamily: RemboFonts.body,
       pageTransitionsTheme: PageTransitionsTheme(
@@ -127,7 +160,7 @@ abstract final class RemboTheme {
         height: 72,
         labelTextStyle: WidgetStateProperty.resolveWith(
           (states) => RemboText.caption.copyWith(
-            fontSize: 12,
+            fontSize: 11.5,
             color: states.contains(WidgetState.selected)
                 ? RemboColors.indigo
                 : RemboColors.muted,

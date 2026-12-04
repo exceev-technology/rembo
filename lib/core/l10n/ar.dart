@@ -4,6 +4,55 @@
 library;
 
 const arabic = <String, String>{
+  'Cette conversation est trop longue. Ouvrez une nouvelle conversation pour continuer.':
+      'هذه المحادثة طويلة جدًا. افتح محادثة جديدة للمتابعة.',
+  'Ouvrir le chat REMBO': 'فتح محادثة ريمبو',
+  'Chat': 'محادثة',
+  'Fermer le chat': 'إغلاق المحادثة',
+  'Historique des conversations': 'سجل المحادثات',
+  'Supprimer la conversation': 'حذف المحادثة',
+  'Supprimer cette conversation ?': 'هل تريد حذف هذه المحادثة؟',
+  'Nouvelle conversation': 'محادثة جديدة',
+  'Comment puis-je vous aider ?': 'كيف يمكنني مساعدتك؟',
+  'Quel est le délai de déclaration ?': 'ما هو أجل التصريح؟',
+  'Où en sont mes dépenses ?': 'ما حالة مصاريفي؟',
+  'L’historique ne peut pas être enregistré sur cet appareil.':
+      'تعذر حفظ السجل على هذا الجهاز.',
+  'Écouter la réponse': 'الاستماع إلى الرد',
+  'Impossible de lire la réponse vocale.': 'تعذر تشغيل الرد الصوتي.',
+  'La transcription audio n’est pas activée.': 'النسخ الصوتي غير مفعّل.',
+  'Assistant indisponible': 'المساعد غير متاح',
+  'Impossible de vérifier la liaison WhatsApp.': 'تعذر التحقق من ربط واتساب.',
+  'La transcription Whisper n’est pas activée.':
+      'النسخ الصوتي عبر Whisper غير مفعّل.',
+  'Impossible de transcrire cet audio.': 'تعذر نسخ هذا الملف الصوتي.',
+  'La limite quotidienne de l’assistant est atteinte.':
+      'تم بلوغ الحد اليومي للمساعد.',
+  'Le message est vide ou dépasse la taille autorisée.':
+      'الرسالة فارغة أو تتجاوز الحجم المسموح به.',
+  'Décrivez une dépense ou posez une question sur vos remboursements.':
+      'صف مصروفًا أو اطرح سؤالًا عن تعويضاتك.',
+  'Choisissez un audio de moins de 5 Mo.':
+      'اختر ملفًا صوتيًا لا يتجاوز ٥ ميغابايت.',
+  'Impossible de charger les données de REMBO.': 'تعذر تحميل بيانات ريمبو.',
+  'Délai de déclaration : {days} jours': 'أجل التصريح: {days} أيام',
+  'Projet ou client facultatif': 'المشروع أو العميل اختياري',
+  'Justificatif facultatif': 'المستند الإثباتي اختياري',
+  'Aucune règle trouvée pour cette catégorie.':
+      'لم يتم العثور على قاعدة لهذه الفئة.',
+  'Aucune dépense personnelle ne correspond.': 'لا يوجد مصروف شخصي مطابق.',
+  'Vérifier la dépense': 'مراجعة المصروف',
+  'Enregistrer un vocal': 'تسجيل رسالة صوتية',
+  'Annuler le vocal': 'إلغاء التسجيل',
+  'Envoyer le vocal': 'إرسال الرسالة الصوتية',
+  'Enregistrement en cours…': 'جارٍ التسجيل…',
+  'Autorisez REMBO à utiliser le microphone.':
+      'اسمح لريمبو باستخدام الميكروفون.',
+  'Impossible d’enregistrer le vocal.': 'تعذر تسجيل الرسالة الصوتية.',
+  'Le vocal est vide.': 'التسجيل الصوتي فارغ.',
+  'Le vocal dépasse 5 Mo.': 'يتجاوز حجم التسجيل الصوتي ٥ ميغابايت.',
+  'Votre message': 'رسالتك',
+  'Envoyer': 'إرسال',
   'MAD': 'درهم',
   'Les données enregistrées sur ce téléphone sont illisibles.':
       'تعذرت قراءة البيانات المحفوظة على هذا الهاتف.',

@@ -8,7 +8,7 @@ import '../features/expenses/receipt_picker.dart';
 import 'app_router.dart';
 import 'app_routes.dart';
 
-class RemboApp extends StatelessWidget {
+class RemboApp extends StatefulWidget {
   const RemboApp({
     super.key,
     required this.state,
@@ -22,10 +22,15 @@ class RemboApp extends StatelessWidget {
   final ReceiptPicker receiptPicker;
 
   @override
+  State<RemboApp> createState() => _RemboAppState();
+}
+
+class _RemboAppState extends State<RemboApp> {
+  @override
   Widget build(BuildContext context) => ReceiptPickerScope(
-    picker: receiptPicker,
+    picker: widget.receiptPicker,
     child: AppScope(
-      state: state,
+      state: widget.state,
       child: ValueListenableBuilder<Locale>(
         valueListenable: appLocale,
         builder: (context, locale, _) => MaterialApp(
@@ -35,7 +40,7 @@ class RemboApp extends StatelessWidget {
           locale: locale,
           supportedLocales: [for (final (l, _) in appLanguages) l],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          initialRoute: initialRoute,
+          initialRoute: widget.initialRoute,
           onGenerateInitialRoutes: (route) => [
             AppRouter.onGenerateRoute(RouteSettings(name: route)),
           ],

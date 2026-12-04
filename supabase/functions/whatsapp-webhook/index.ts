@@ -12,7 +12,10 @@
 //                                                day's turns: conversation.ts)
 //   « oui »                                    → latest draft is submitted
 //   voice note                                 → stored and transcribed
-//                                                (Gemini), then read as text
+//                                                (Gemini), then handled as a
+//                                                text; answered by a voice
+//                                                note too, in French or
+//                                                Arabic (SPEECH_MODEL)
 //   photo                                      → stored as the receipt and
 //                                                read by the receipt engine
 //
@@ -30,6 +33,10 @@
 //                             server (Whisper). An engine outside the
 //                             company needs TRANSCRIBE_SHARED_ENGINE=
 //                             fictitious-data-only (see _shared/engines.ts).
+//   SPEECH_MODEL              Gemini model that says the replies, with the
+//                             key and URL of TRANSCRIBE_*; none: text only.
+//                             SPEECH_FALLBACK_MODEL, SPEECH_VOICE: optional
+//   RECEIPT_DAILY_LIMIT       photos and voice notes read per person and day
 //   RECEIPT_API_URL, RECEIPT_MODEL, …  the receipt engine of read-receipt,
 //                             used for photos (see supabase/README.md)
 // Deploy: supabase functions deploy whatsapp-webhook --no-verify-jwt
@@ -37,21 +44,47 @@
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 import {
+  type Engine,
   engine,
+  type Heard,
+  isBusy,
   patiently,
   readPicture,
   transcribeAudio,
 } from "../_shared/engines.ts";
+import { moroccoDay, relativeExpenseDay } from "../_shared/morocco_calendar.ts";
+import { say, speechEngine, toVoiceNote } from "../_shared/speech.ts";
 import {
   applyUpdate,
+  asTitle,
+  correctedAmount,
   type Draft,
   followUpByRules,
+  MAX_MESSAGE_LENGTH,
+  type SourceLanguage,
+  supplierName,
   type Turn,
   understand,
   type Understanding,
 } from "./conversation.ts";
+import {
+  cancelled,
+  isNo,
+  isYes,
+  type Lang,
+  langOf,
+  messageLang,
+  missing,
+  nextStep,
+  phrase,
+  same,
+  type Say,
+  summary,
+  validated,
+} from "./phrases.ts";
 
 const env = (name: string) => Deno.env.get(name) ?? "";
+const DAILY_LIMIT = Number(env("RECEIPT_DAILY_LIMIT")) || 40;
 // Meta Graph API; WHATSAPP_GRAPH_URL points elsewhere only for local tests
 // (tool/whatsapp/simulate.py serves a fake one).
 const GRAPH = env("WHATSAPP_GRAPH_URL") || "https://graph.facebook.com/v21.0";
@@ -89,8 +122,33 @@ export type Parsed = {
   reason: string;
 };
 
+function knownPurchase(text: string): string {
+  const match = CATEGORIES.map(([, pattern]) => text.match(pattern)?.[0])
+    .find(Boolean);
+  return match ? cap(match) : "";
+}
+
 /** An amount as people type it: 45, 45.5, 45,50. */
 const NUMBER = String.raw`(\d{1,7})(?:[.,](\d{1,2}))?`;
+const CURRENCY = String.raw`(?:dhs?|dirhams?|mad|درهم)(?![a-z])`;
+
+function amountOf(match: RegExpMatchArray): number {
+  return Number(match[1]) * 100 + Number((match[2] ?? "0").padEnd(2, "0"));
+}
+
+function finalAmountCorrection(text: string): number | null {
+  const contrast = text.match(
+    new RegExp(
+      `(?:\\bmais\\s+plutôt|\\bmais\\s+en\\s+fait)\\s+(?:pour\\s+)?${NUMBER}\\s*${CURRENCY}\\s*[.!]?\\s*$`,
+      "iu",
+    ),
+  );
+  if (!contrast || contrast.index === undefined) return null;
+  const before = text.slice(0, contrast.index);
+  return new RegExp(`${NUMBER}\\s*${CURRENCY}`, "iu").test(before)
+    ? amountOf(contrast)
+    : null;
+}
 
 /** Reads what it can from a short sentence; missing parts stay empty. */
 export function parseMessage(text: string): Parsed {
@@ -98,16 +156,17 @@ export function parseMessage(text: string): Parsed {
   // The number written with a currency is the amount (« 2 taxis, 45 dh »
   // costs 45); without one, the first number.
   const amount = clean.match(
-    new RegExp(`${NUMBER}\\s*(?:dhs?|dirhams?|mad|درهم)(?![a-z])`, "i"),
+    new RegExp(`${NUMBER}\\s*${CURRENCY}`, "i"),
   ) ??
     clean.match(new RegExp(NUMBER));
-  const amountCents = amount
-    ? parseInt(amount[1], 10) * 100 +
-      parseInt((amount[2] ?? "0").padEnd(2, "0"), 10)
-    : 0;
+  const amountCents = finalAmountCorrection(clean) ??
+    (amount ? amountOf(amount) : 0);
   const category = CATEGORIES.find(([, re]) => re.test(clean))?.[0] ?? "";
   const project = clean.match(/\b(client|projet)\s+([^,.;]+)/i);
-  const supplier = clean.split(/[,.;]/)[0].replace(/\d.*$/, "").trim();
+  // A short title: the start of the message, or the word that says what
+  // was bought (« Taxi ») when that start is a whole sentence.
+  const start = clean.split(/[,.;]/)[0].replace(/\d.*$/, "").trim();
+  const supplier = asTitle(start) ?? knownPurchase(clean);
   return {
     supplier: supplier.slice(0, 80),
     amountCents,
@@ -115,22 +174,26 @@ export function parseMessage(text: string): Parsed {
     project: project
       ? `${cap(project[1])} ${project[2].trim()}`.slice(0, 80)
       : "",
-    reason: clean.slice(0, 200),
+    reason: supplier,
   };
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-const isYes = (t: string) =>
-  /^\s*(oui|ok|d'accord|wah|ah|iyeh|نعم|واه)\s*[.!]?\s*$/i.test(t);
 const linkCode = (t: string) => /^\s*lier\s+(\d{6})\s*$/i.exec(t)?.[1] ?? null;
-const mad = (cents: number) =>
-  `${Math.floor(cents / 100)},${String(cents % 100).padStart(2, "0")} MAD`;
+function explicitSupplier(message: string) {
+  const named = message.match(
+    /(?:\bchez\s+|(?:^|\s)(?:عند|لدى)\s+)([^,.!?؛،]+?)(?=\s+(?:pour|hier|avant-hier|aujourd’hui|بـ)\s|\s+\d|[,!?؛،.]|$)/iu,
+  )?.[1];
+  return supplierName(named) ?? "";
+}
 
-/** Today in Morocco, as YYYY-MM-DD. */
-const today = () =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Casablanca" }).format(
-    new Date(),
-  );
+const dateSuffix = /(?:^| )\(\d{2}\/\d{2}\/\d{4}\)$/;
+
+function reasonWithDate(reason: string, date: string) {
+  const label = date.split("-").reverse().join("/");
+  const plain = reason.replace(dateSuffix, "").trim();
+  return [plain, `(${label})`].filter(Boolean).join(" ");
+}
 
 // --- WhatsApp Cloud API -----------------------------------------------------
 
@@ -152,7 +215,7 @@ export function ivorianTenDigits(waId: string): string | null {
   return prefix ? `225${prefix}${old}` : null;
 }
 
-async function send(to: string, body: string) {
+async function post(to: string, content: Record<string, unknown>) {
   return await fetch(
     `${GRAPH}/${env("WHATSAPP_PHONE_NUMBER_ID")}/messages`,
     {
@@ -161,38 +224,65 @@ async function send(to: string, body: string) {
         Authorization: `Bearer ${env("WHATSAPP_TOKEN")}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        messaging_product: "whatsapp",
-        to,
-        type: "text",
-        text: { body },
-      }),
+      body: JSON.stringify({ messaging_product: "whatsapp", to, ...content }),
+      signal: AbortSignal.timeout(15_000),
     },
   );
 }
 
 // Best effort: a reply that cannot be sent is logged and never fails the
 // handling, whose writes in the database are already done.
-async function reply(to: string, body: string) {
+async function deliver(to: string, content: Record<string, unknown>) {
   try {
-    let res = await send(to, body);
-    if (!res.ok) {
-      const error = await res.text();
-      // 131030 (recipient not allowed) only happens while the number is in
-      // test mode: an Ivorian number allowed in its 10-digit form is tried
-      // once more in that form.
-      const tenDigits = error.includes("131030") ? ivorianTenDigits(to) : null;
-      if (!tenDigits) {
-        console.error("reply failed", res.status, error);
-        return;
-      }
-      res = await send(tenDigits, body);
-      if (!res.ok) {
-        console.error("reply failed", res.status, await res.text());
-      }
+    let res = await post(to, content);
+    if (res.ok) return true;
+    const error = await res.text();
+    // 131030 (recipient not allowed) only happens while the number is in
+    // test mode: an Ivorian number allowed in its 10-digit form is tried
+    // once more in that form.
+    const tenDigits = error.includes("131030") ? ivorianTenDigits(to) : null;
+    if (!tenDigits) {
+      console.error("reply failed", res.status, error);
+      return false;
     }
+    res = await post(tenDigits, content);
+    if (!res.ok) console.error("reply failed", res.status, await res.text());
+    return res.ok;
   } catch (e) {
     console.error("reply failed", e);
+    return false;
+  }
+}
+
+const reply = (to: string, body: string) =>
+  deliver(to, { type: "text", text: { body } });
+
+/** Sends a voice note when speech generation and Meta delivery succeed. */
+async function speak(to: string, text: string): Promise<boolean> {
+  const e = speechEngine();
+  if (!e) return false;
+  try {
+    const pcm = await patiently(e, (x) => say(x, text), 800, 20_000);
+    const note = await toVoiceNote(pcm);
+    const form = new FormData();
+    form.append("messaging_product", "whatsapp");
+    form.append("type", "audio/ogg");
+    form.append("file", new Blob([note], { type: "audio/ogg" }), "rembo.ogg");
+    const res = await fetch(
+      `${GRAPH}/${env("WHATSAPP_PHONE_NUMBER_ID")}/media`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${env("WHATSAPP_TOKEN")}` },
+        body: form,
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    if (!res.ok) throw new Error(`media ${res.status} ${await res.text()}`);
+    const { id } = await res.json();
+    return await deliver(to, { type: "audio", audio: { id, voice: true } });
+  } catch (error) {
+    console.error("voice reply", error);
+    return false;
   }
 }
 
@@ -213,15 +303,37 @@ async function downloadMedia(
   };
 }
 
-async function transcribe(audio: Uint8Array, type: string): Promise<string> {
-  const e = engine("TRANSCRIBE");
-  if (!e) return "";
-  // Every engine busy: the note is kept, the person types or says it again.
-  return await patiently(e, (x) => transcribeAudio(x, audio, type))
-    .catch((error) => {
-      console.error("transcription failed", error);
-      return "";
-    });
+async function transcribe(
+  e: Engine,
+  audio: Uint8Array,
+  type: string,
+): Promise<Heard & { busy: boolean }> {
+  // Every engine busy: the person is asked to try again.
+  try {
+    const heard = await patiently(
+      e,
+      (x) => transcribeAudio(x, audio, type),
+      1500,
+      25_000,
+    );
+    return { ...heard, busy: false };
+  } catch (error) {
+    console.error("transcription failed", error);
+    return { text: "", language: "fr", busy: isBusy(error) };
+  }
+}
+
+/** Takes one reading of the person's daily allowance (the same as for the
+ * receipts of the app): false when it is used up. */
+async function allowed(owner: Owner, e: Engine) {
+  const { data, error } = await db().rpc("take_receipt_reading_logged", {
+    p_profile: owner.profile_id,
+    p_limit: DAILY_LIMIT,
+    p_host: e.host,
+    p_model: e.model,
+  });
+  if (error) throw error;
+  return data != null;
 }
 
 /** What the receipt engine reads on a photo, as a draft; null when there
@@ -340,14 +452,18 @@ async function ownerOf(phone: string): Promise<Owner | null> {
 async function history(owner: Owner): Promise<Turn[]> {
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   const { data, error } = await db().from("whatsapp_turns")
-    .select("author, body").eq("profile_id", owner.profile_id)
+    .select("author, body, expense_id").eq("profile_id", owner.profile_id)
     .gte("created_at", since).order("created_at", { ascending: false })
     .limit(12);
   if (error) {
     console.error("history", error.message);
     return [];
   }
-  return (data ?? []).reverse() as Turn[];
+  return (data ?? []).reverse().map((t) => ({
+    author: t.author,
+    body: t.body,
+    expenseId: t.expense_id,
+  }));
 }
 
 /** Best effort: a turn that cannot be kept never fails the handling. */
@@ -367,22 +483,25 @@ async function remember(
   if (error) console.error("turn not kept", error.message);
 }
 
-/** Replies and keeps the reply in the conversation. */
-async function answerTo(
-  owner: Owner,
-  to: string,
-  body: string,
-  expenseId: string | null = null,
-) {
-  await reply(to, body);
-  await remember(owner, "rembo", body, expenseId);
+/** Who is answered, how, and in which language. */
+type Talk = { owner: Owner; to: string; lang: Lang; voice: boolean };
+
+/** Replies, aloud too when the person spoke, and keeps the reply in the
+ * conversation. A reply that did not leave is not tied to the draft: the
+ * person cannot have agreed with what they never received. */
+async function answerTo(t: Talk, s: Say, expenseId: string | null = null) {
+  const voiced = t.voice && await speak(t.to, s.spoken);
+  const sent = voiced || await reply(t.to, s.text);
+  await remember(t.owner, "rembo", s.text, sent ? expenseId : null);
 }
 
 /** The person's WhatsApp draft of the last 24 hours, if any. */
 async function lastDraft(owner: Owner): Promise<Draft | null> {
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   const { data, error } = await db().from("expenses")
-    .select("id, supplier_name, amount_cents, category, project, reason")
+    .select(
+      "id, supplier_name, amount_cents, category, project, reason, expense_date",
+    )
     .eq("employee_id", owner.profile_id).eq("source", "whatsapp")
     .eq("status", "draft").gte("created_at", since)
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
@@ -394,13 +513,13 @@ async function lastDraft(owner: Owner): Promise<Draft | null> {
       amountCents: data.amount_cents ?? 0,
       category: data.category ?? "",
       project: data.project ?? "",
-      reason: data.reason ?? "",
+      reason: data.expense_date && dateSuffix.test(data.reason ?? "")
+        ? reasonWithDate(data.reason, data.expense_date)
+        : data.reason ?? "",
+      expenseDate: data.expense_date ?? undefined,
     }
     : null;
 }
-
-const CONFIRM_HINT =
-  "Répondez « oui » pour confirmer, ou complétez dans l’application.";
 
 async function createDraft(
   owner: Owner,
@@ -411,7 +530,7 @@ async function createDraft(
     company_id: owner.company_id,
     employee_id: owner.profile_id,
     supplier_name: p.supplier,
-    expense_date: today(),
+    expense_date: moroccoDay(),
     amount_cents: p.amountCents,
     category: p.category,
     project: p.project,
@@ -423,48 +542,58 @@ async function createDraft(
   return data.id as string;
 }
 
-const summary = (p: Parsed) =>
-  [
-    p.supplier || "Dépense",
-    p.amountCents > 0 ? mad(p.amountCents) : "montant à préciser",
-    p.category || "catégorie à préciser",
-    p.project,
-  ].filter(Boolean).join(" · ");
+const asDraft = (id: string, p: Parsed): Draft => ({
+  id,
+  supplier: p.supplier,
+  amountCents: p.amountCents,
+  category: p.category,
+  project: p.project,
+  reason: p.reason,
+});
 
+/** First writer wins: a message delivered twice is handled once. Only a
+ * duplicate id (23505) means « already seen »; any other error is thrown,
+ * and Meta delivers the message again. */
 // deno-lint-ignore no-explicit-any
-async function handle(message: any) {
-  // First writer wins: a message delivered twice is handled once. Only a
-  // duplicate id (23505) means « already seen »; any other error is thrown.
-  const { error: seen } = await db().from("whatsapp_messages").insert({
+async function claim(message: any): Promise<boolean> {
+  const { error } = await db().from("whatsapp_messages").insert({
     id: message.id,
   });
-  if (seen?.code === "23505") return;
-  if (seen) throw seen;
-  const state: Handling = { wrote: false };
+  if (error?.code === "23505") return false;
+  if (error) throw error;
+  return true;
+}
+
+/** Handles a claimed message. Meta has already been answered, so it will
+ * not deliver it again: the person is told when it fails. */
+// deno-lint-ignore no-explicit-any
+export async function handle(message: any) {
   try {
-    await answer(message, state);
+    await answer(message);
   } catch (e) {
-    // Forgotten only when nothing was written, so that the next delivery
-    // retries it. Once an expense is created or submitted, handling the
-    // message again would create or submit a second one.
-    if (!state.wrote) {
-      await db().from("whatsapp_messages").delete().eq("id", message.id);
+    console.error("webhook error", message?.id, e);
+    const fr = phrase("failed", "fr").text;
+    const ar = phrase("failed", "ar").text;
+    if (message.type !== "audio" || !await speak(message.from, `${fr} ${ar}`)) {
+      await reply(message.from, `${fr}\n${ar}`);
     }
-    throw e;
   }
 }
 
-/** Set once the handling of a message has written an expense. */
-type Handling = { wrote: boolean };
-
 // deno-lint-ignore no-explicit-any
-async function answer(message: any, state: Handling) {
+async function answer(message: any) {
+  const now = new Date();
+  const stamp =
+    typeof message.timestamp === "string" && /^\d{10}$/.test(message.timestamp)
+      ? new Date(Number(message.timestamp) * 1_000)
+      : now;
+  const reference = stamp > now ? now : stamp;
   const from = `+${message.from}`;
   // A number not linked yet may send its code: checked before the owner.
   const code = message.type === "text"
     ? linkCode(String(message.text?.body ?? ""))
     : null;
-  if (code) return linkNumber(from, code, message.from, state);
+  if (code) return linkNumber(from, code, message.from);
   const owner = await ownerOf(from);
   if (!owner) {
     await reply(
@@ -476,150 +605,274 @@ async function answer(message: any, state: Handling) {
   }
   await db().from("whatsapp_messages").update({ profile_id: owner.profile_id })
     .eq("id", message.id);
-  if (!owner.declares) {
-    await reply(
-      message.from,
-      "Dans votre entreprise, les responsables ne déclarent pas de dépenses dans REMBO.",
-    );
-    return;
-  }
+  const turns = await history(owner);
+  const spoke = turns.findLast((t) => t.author === "rembo");
+  const talk: Talk = {
+    owner,
+    to: message.from,
+    // Until this message is understood: the language of the last reply.
+    lang: langOf(spoke?.body ?? ""),
+    voice: message.type === "audio",
+  };
+  if (!owner.declares) return answerTo(talk, phrase("managers", talk.lang));
 
   if (message.type === "text") {
     const text = String(message.text?.body ?? "");
-    const turns = await history(owner);
+    talk.lang = messageLang(text, talk.lang);
     await remember(owner, "person", text);
-    if (isYes(text)) return confirmLatest(owner, message.from, state);
-    const draft = await lastDraft(owner);
-    const read = parseMessage(text);
-    const agent = engine("RECEIPT");
-    const understood: Understanding =
-      (agent ? await understand(agent, turns, draft, text) : null) ??
-        followUpByRules(text, draft, read) ??
-        { intent: "new", fields: null };
-
-    if (understood.intent === "update" && draft) {
-      const updated = applyUpdate(draft, understood.fields);
-      const { error } = await db().from("expenses").update({
-        supplier_name: updated.supplier,
-        amount_cents: updated.amountCents,
-        category: updated.category,
-        project: updated.project,
-        reason: updated.reason,
-      }).eq("id", draft.id).eq("status", "draft");
-      if (error) throw error;
-      state.wrote = true;
-      await answerTo(
-        owner,
-        message.from,
-        `C’est noté : ${summary(updated)}\n${CONFIRM_HINT}`,
-        draft.id,
-      );
-      return;
-    }
-    if (understood.intent === "cancel" && draft) {
-      const { error } = await db().from("expenses").delete()
-        .eq("id", draft.id).eq("status", "draft");
-      if (error) throw error;
-      state.wrote = true;
-      await answerTo(
-        owner,
-        message.from,
-        `Dépense annulée : ${summary(draft)}.`,
-      );
-      return;
-    }
-    if (understood.intent === "other") {
-      await answerTo(
-        owner,
-        message.from,
-        "Je n’ai pas trouvé de dépense dans ce message. Envoyez par exemple « Taxi 45 DH, client Atlas », une note vocale ou la photo d’un ticket.",
-      );
-      return;
-    }
-    const f = "fields" in understood ? understood.fields : null;
-    const parsed: Parsed = {
-      supplier: f?.supplier ?? read.supplier,
-      amountCents: f?.amountCents ?? read.amountCents,
-      category: f?.category ?? read.category,
-      project: f?.project ?? read.project,
-      reason: f?.reason ?? read.reason,
-    };
-    const id = await createDraft(owner, parsed, {
-      transcript: text.slice(0, 500),
-    });
-    state.wrote = true;
-    await answerTo(
-      owner,
-      message.from,
-      `${summary(parsed)}\n${CONFIRM_HINT}`,
-      id,
-    );
-    return;
+    return converse(talk, turns, text, reference);
+  }
+  if (message.type !== "audio" && message.type !== "image") {
+    return answerTo(talk, phrase("kinds", talk.lang));
   }
 
-  if (message.type === "audio" || message.type === "image") {
-    const mediaId = message[message.type]?.id;
-    const media = mediaId ? await downloadMedia(mediaId) : null;
-    if (!media) {
-      await reply(
-        message.from,
-        "Le fichier n’a pas pu être récupéré. Réessayez.",
-      );
-      return;
-    }
-    const voice = message.type === "audio";
-    const caption = String(message.image?.caption ?? "");
-    const text = voice ? await transcribe(media.bytes, media.type) : "";
-    const reading = voice ? null : await readPhoto(media.bytes, media.type);
-    await remember(
-      owner,
-      "person",
-      voice ? `(note vocale) ${text}` : `(photo d’un ticket) ${caption}`,
-    );
-    const { parsed, extra } = reading
-      ? fromReading(reading, caption)
-      : { parsed: parseMessage(text || caption), extra: {} };
-    const id = await createDraft(owner, parsed, {
-      transcript: text || caption || null,
-      ...extra,
-    });
-    state.wrote = true;
-    const path = `${owner.profile_id}/${id}${voice ? "-voice" : ""}`;
-    // The draft exists from here on: a file that cannot be kept (refused
-    // type, storage down) is said to the person instead of being dropped.
-    const upload = await db().storage.from(BUCKET).upload(path, media.bytes, {
-      contentType: media.type,
-      upsert: true,
-    });
-    const link = upload.error ? null : await db().from("expenses")
-      .update(voice ? { voice_path: path } : { receipt_path: path })
-      .eq("id", id);
-    const failure = upload.error ?? link?.error;
-    if (failure) {
-      console.error("media not stored", message.id, failure.message);
-      await reply(
-        message.from,
-        "La dépense est créée, mais le fichier n’a pas pu être enregistré. Ajoutez-le dans l’application.",
-      );
-      return;
-    }
-    await answerTo(
-      owner,
-      message.from,
-      text || reading
-        ? `${voice ? `« ${text} »\n` : "Ticket lu : "}${summary(parsed)}\n` +
-          "Répondez « oui » pour confirmer, ou complétez dans l’application."
-        : voice
-        ? "Message vocal reçu. Ouvrez REMBO pour compléter et confirmer la dépense."
-        : "Ticket reçu. Ouvrez REMBO pour compléter et confirmer la dépense.",
-    );
-    return;
+  const mediaId = message[message.type]?.id;
+  const media = mediaId ? await downloadMedia(mediaId) : null;
+  if (!media) return answerTo(talk, phrase("noFile", talk.lang));
+  if (message.type === "image") {
+    return photo(talk, media, String(message.image?.caption ?? ""));
   }
 
+  const listener = engine("TRANSCRIBE");
+  if (!listener) {
+    // Nobody to listen: the note is kept in a draft, completed in the app.
+    const id = await createDraft(owner, parseMessage(""), {});
+    if (!await keepFile(talk, id, media, true)) return;
+    return answerTo(talk, phrase("voiceOnly", talk.lang));
+  }
+  if (!await allowed(owner, listener)) {
+    return answerTo(talk, phrase("limit", talk.lang));
+  }
+  const heard = await transcribe(listener, media.bytes, media.type);
+  if (!heard.text) {
+    await remember(owner, "person", "(note vocale)");
+    return answerTo(
+      talk,
+      phrase(heard.busy ? "failed" : "unheard", talk.lang),
+    );
+  }
+  talk.lang = heard.language === "darija" ? "ar" : heard.language;
+  await remember(owner, "person", `(note vocale) ${heard.text}`);
+  await converse(talk, turns, heard.text, reference, {
+    media,
+    language: heard.language,
+  });
+}
+
+type Media = { bytes: Uint8Array<ArrayBuffer>; type: string };
+
+/** Keeps the file with its draft. The draft exists already: a file that
+ * cannot be kept (refused type, storage down) is said to the person. */
+async function keepFile(t: Talk, id: string, media: Media, voice: boolean) {
+  const path = `${t.owner.profile_id}/${id}${voice ? "-voice" : ""}`;
+  const upload = await db().storage.from(BUCKET).upload(path, media.bytes, {
+    contentType: media.type,
+    upsert: true,
+  });
+  const link = upload.error ? null : await db().from("expenses")
+    .update(voice ? { voice_path: path } : { receipt_path: path })
+    .eq("id", id);
+  const failure = upload.error ?? link?.error;
+  if (!failure) return true;
+  console.error("media not stored", id, failure.message);
+  await answerTo(t, phrase("fileNotKept", t.lang));
+  return false;
+}
+
+async function photo(t: Talk, media: Media, caption: string) {
+  const reader = engine("RECEIPT");
+  if (caption) t.lang = langOf(caption);
+  await remember(t.owner, "person", `(photo d’un ticket) ${caption}`);
+  // Allowance used up: the photo is kept, not read.
+  const reading = reader && await allowed(t.owner, reader)
+    ? await readPhoto(media.bytes, media.type)
+    : null;
+  const { parsed, extra } = reading
+    ? fromReading(reading, caption)
+    : { parsed: parseMessage(caption), extra: {} };
+  const id = await createDraft(t.owner, parsed, {
+    transcript: caption || null,
+    ...extra,
+  });
+  if (!await keepFile(t, id, media, false)) return;
   await answerTo(
-    owner,
-    message.from,
-    "Envoyez un message, une note vocale ou la photo d’un ticket.",
+    t,
+    nextStep(asDraft(id, parsed), t.lang, reading ? "Ticket lu :" : ""),
+    id,
+  );
+}
+
+/** One message, typed or spoken: understood in the light of the previous
+ * ones, done, then answered with the next question. */
+async function converse(
+  t: Talk,
+  turns: Turn[],
+  text: string,
+  reference: Date,
+  recording?: { media: Media; language: SourceLanguage },
+) {
+  if (text.length > MAX_MESSAGE_LENGTH) {
+    return answerTo(t, phrase("tooLong", t.lang));
+  }
+  const draft = await lastDraft(t.owner);
+  if (isYes(text)) return confirm(t, turns, draft);
+  if (isNo(text) && draft) return answerTo(t, phrase("correct", t.lang));
+
+  const correction = correctedAmount(text);
+  if (correction !== null && !draft) {
+    return answerTo(t, phrase("nothingPending", t.lang));
+  }
+  const read = parseMessage(text);
+  read.supplier = explicitSupplier(text);
+  // Dates, item counts and amounts in other currencies must not become a
+  // guessed amount in the no-model WhatsApp path.
+  const explicitMad = text.match(new RegExp(`${NUMBER}\\s*${CURRENCY}`, "iu"));
+  const foreign = !explicitMad &&
+    /\d\s*(?:€|EUR\b|euros?\b|USD\b|dollars?\b|GBP\b|FCFA\b)|[$€]\s*\d/iu.test(
+      text,
+    );
+  read.amountCents = finalAmountCorrection(text) ??
+    (explicitMad ? amountOf(explicitMad) : 0);
+  const relativeDate = relativeExpenseDay(text, reference);
+  const agent = engine("RECEIPT");
+  const language = t.lang === "ar"
+    ? "Modern Standard Arabic (الفصحى)"
+    : "French";
+  const understood: Understanding = (correction !== null
+    ? {
+      intent: "update",
+      fields: {
+        amountCents: correction,
+        supplier: null,
+        category: null,
+        project: null,
+        reason: null,
+      },
+    }
+    : agent
+    ? await understand(agent, turns, draft, text, language, {
+      channel: "whatsapp",
+      reference,
+      sourceLanguage: recording?.language,
+    })
+    : null) ??
+    followUpByRules(text, draft, read) ??
+    // Without an engine, what names no amount, category nor client is
+    // not an expense.
+    (read.amountCents > 0 || read.category || read.project
+      ? { intent: "new", fields: null }
+      : { intent: "other", reply: null });
+
+  if (understood.language) t.lang = understood.language === "fr" ? "fr" : "ar";
+
+  if (understood.intent === "nothingPending") {
+    return answerTo(t, phrase("nothingPending", t.lang));
+  }
+  if (understood.intent === "update" && draft) {
+    const finalAmount = finalAmountCorrection(text);
+    const date = relativeDate ?? understood.fields.expenseDate;
+    const updated = applyUpdate(draft, {
+      ...understood.fields,
+      ...(foreign
+        ? { amountCents: null }
+        : finalAmount === null
+        ? {}
+        : { amountCents: finalAmount }),
+      ...(date ? { expenseDate: date } : {}),
+    });
+    const shownDate = date ??
+      (dateSuffix.test(draft.reason) ? draft.expenseDate : undefined);
+    if (shownDate) {
+      const reason =
+        date && date !== draft.expenseDate && !understood.fields.reason
+          ? updated.reason.replace(
+            /\b(?:avant[- ]hier|hier|aujourd['’]hui|il y a (?:\d{1,4}|un|deux) jours?)\b|أمس|البارح|اليوم|منذ يومين|منذ [٠-٩\d]{1,4} أيام/giu,
+            "",
+          ).replace(/ {2,}/g, " ")
+          : updated.reason;
+      updated.reason = reasonWithDate(
+        reason.trim() || updated.supplier,
+        shownDate,
+      );
+    }
+    const { data, error } = await db().from("expenses").update({
+      supplier_name: updated.supplier,
+      ...(date ? { expense_date: date } : {}),
+      amount_cents: updated.amountCents,
+      category: updated.category,
+      project: updated.project,
+      reason: updated.reason || updated.supplier,
+    }).eq("id", draft.id).eq("status", "draft").select("id");
+    if (error) throw error;
+    if (!data?.length) {
+      // Sent or deleted from the app in the meantime.
+      return answerTo(t, phrase("nothingPending", t.lang));
+    }
+    const noted = understood.reply && langOf(understood.reply) === t.lang
+      ? understood.reply
+      : phrase("noted", t.lang).text;
+    return answerTo(
+      t,
+      nextStep(updated, t.lang, noted, understood.clarification),
+      draft.id,
+    );
+  }
+  if (understood.intent === "cancel" && draft) {
+    const { data, error } = await db().from("expenses").delete()
+      .eq("id", draft.id).eq("status", "draft").select("id");
+    if (error) throw error;
+    return answerTo(
+      t,
+      data?.length
+        ? cancelled(draft, t.lang)
+        : phrase("nothingPending", t.lang),
+    );
+  }
+  if (understood.intent === "other" || understood.intent === "cancel") {
+    const words = understood.intent === "other" ? understood.reply : null;
+    // A side answer does not imply the user has seen or confirmed the draft.
+    if (words && langOf(words) === t.lang) return answerTo(t, same(words));
+    if (draft) return answerTo(t, nextStep(draft, t.lang), draft.id);
+    return answerTo(t, phrase("other", t.lang));
+  }
+
+  // What the engine left out was not said: the rules do not guess it.
+  const f = understood.fields;
+  const date = relativeDate ?? f?.expenseDate;
+  const parsed: Parsed = f
+    ? {
+      supplier: f.supplier ?? "",
+      amountCents: foreign
+        ? 0
+        : finalAmountCorrection(text) ?? f.amountCents ?? 0,
+      category: f.category ?? "",
+      project: f.project ?? "",
+      reason: f.reason && f.reason !== text.trim().slice(0, 200)
+        ? f.reason
+        : f.supplier ?? "",
+    }
+    : { ...read, reason: knownPurchase(text) || read.supplier };
+  if (date) parsed.reason = reasonWithDate(parsed.reason, date);
+  const id = await createDraft(t.owner, parsed, {
+    transcript: text.slice(0, 500),
+    ...(date ? { expense_date: date } : {}),
+  });
+  if (recording && !await keepFile(t, id, recording.media, true)) return;
+  const words = understood.intent === "new" ? understood.reply : undefined;
+  const before = words && langOf(words) === t.lang
+    ? words
+    : draft
+    ? phrase("kept", t.lang).text
+    : "";
+  await answerTo(
+    t,
+    nextStep(
+      asDraft(id, parsed),
+      t.lang,
+      before,
+      understood.intent === "new" ? understood.clarification : undefined,
+    ),
+    id,
   );
 }
 
@@ -639,58 +892,59 @@ async function linkNumber(
   phone: string,
   code: string,
   to: string,
-  state: Handling,
 ) {
   const { data, error } = await db().rpc("claim_whatsapp_link", {
     p_phone: phone,
     p_code: code,
   });
   if (error) throw error;
-  // The code is used up (or the attempt counted): never claim it twice.
-  state.wrote = true;
   await reply(to, LINK_REPLIES[String(data)] ?? LINK_REPLIES.invalid);
 }
 
-async function confirmLatest(owner: Owner, to: string, state: Handling) {
-  const { data: draft, error: draftError } = await db().from("expenses").select(
-    "id",
-  )
-    .eq("employee_id", owner.profile_id).eq("source", "whatsapp").eq(
-      "status",
-      "draft",
-    )
-    .order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (draftError) throw draftError;
-  if (!draft) {
-    await answerTo(owner, to, "Aucune dépense en attente de confirmation.");
-    return;
-  }
+/** « oui » sends only the complete draft shown in the last reply.
+ * If any displayed field changed, the draft is read out
+ * (again) first. */
+async function confirm(t: Talk, turns: Turn[], draft: Draft | null) {
+  if (!draft) return answerTo(t, phrase("nothingPending", t.lang));
+  const last = turns.findLast((turn) => turn.author === "rembo");
+  const readOut = last?.expenseId === draft.id && missing(draft) === null &&
+    (last.body.includes(summary(draft, "fr")) ||
+      last.body.includes(summary(draft, "ar")));
+  if (!readOut) return answerTo(t, nextStep(draft, t.lang), draft.id);
   // Same control as in the app; the server decides the outcome.
   const { data, error } = await db().rpc("control_expense", {
     p_id: draft.id,
-    p_actor: owner.profile_id,
+    p_actor: t.owner.profile_id,
   });
   if (error) {
-    await answerTo(
-      owner,
-      to,
-      `${error.message}\nComplétez la dépense dans l’application.`,
-    );
-    return;
+    const say = phrase("incomplete", t.lang);
+    return answerTo(t, {
+      text: `${error.message}\n${say.text}`,
+      spoken: t.lang === "fr" ? `${error.message} ${say.spoken}` : say.spoken,
+    });
   }
-  state.wrote = true;
   await answerTo(
-    owner,
-    to,
+    t,
     data.status === "approved"
-      ? `Dépense validée : ${mad(data.amount_cents)}.`
-      : (data.flags ?? []).length === 0
-      ? "Dépense conforme, en attente de validation par votre responsable."
-      : "Dépense transmise à votre responsable pour décision.",
+      ? validated(data.amount_cents, t.lang)
+      : phrase((data.flags ?? []).length === 0 ? "compliant" : "sent", t.lang),
   );
 }
 
 // --- HTTP -------------------------------------------------------------------
+
+/** Runs after the answer to Meta, which must come within seconds. */
+async function later(work: Promise<void>) {
+  const runtime = (globalThis as {
+    EdgeRuntime?: { waitUntil(p: Promise<unknown>): void };
+  }).EdgeRuntime;
+  if (runtime) runtime.waitUntil(work);
+  else await work;
+}
+
+async function inOrder(messages: unknown[]) {
+  for (const message of messages) await handle(message);
+}
 
 if (import.meta.main) {
   Deno.serve(async (req) => {
@@ -721,10 +975,10 @@ if (import.meta.main) {
       console.error("webhook payload", e);
       return new Response("ok");
     }
-    // One message that fails does not stop the others. Meta then delivers
-    // the payload again: the messages already handled are skipped (see
-    // handle) and the failed one is tried again.
+    // A message that cannot be claimed does not stop the others. Meta then
+    // delivers the payload again: those already claimed are skipped.
     let failed = false;
+    const claimed: unknown[] = [];
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
         // Meta accepts a reply, then reports here when it could not deliver
@@ -739,7 +993,7 @@ if (import.meta.main) {
         }
         for (const message of change.value?.messages ?? []) {
           try {
-            await handle(message);
+            if (await claim(message)) claimed.push(message);
           } catch (e) {
             console.error("webhook error", message?.id, e);
             failed = true;
@@ -747,6 +1001,7 @@ if (import.meta.main) {
         }
       }
     }
+    await later(inOrder(claimed));
     return failed ? new Response("retry", { status: 500 }) : new Response("ok");
   });
 }

@@ -5,10 +5,20 @@ import {
   isGeminiNative,
   patiently,
   toCents,
+  toHeard,
   toRate,
   toResponse,
   transcribeAudio,
 } from "./engines.ts";
+
+Deno.test("the detected dialect survives transcription", () => {
+  for (const language of ["darija", "ar", "fr"] as const) {
+    assertEquals(
+      toHeard(JSON.stringify({ text: "Taxi 50 DH", language })),
+      { text: "Taxi 50 DH", language },
+    );
+  }
+});
 
 Deno.test("Gemini's own API is told apart from its OpenAI door", () => {
   assertEquals(
@@ -36,17 +46,19 @@ Deno.test("a shared engine needs the fictitious-data lock", () => {
 Deno.test("a voice note goes to Gemini inline, with the key in a header", async () => {
   const seen: { url: string; key: string | null; body: string }[] = [];
   const original = globalThis.fetch;
-  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+  globalThis.fetch = ((url: string | URL, init?: RequestInit) => {
     seen.push({
       url: String(url),
       key: new Headers(init?.headers).get("x-goog-api-key"),
       body: String(init?.body),
     });
-    return new Response(JSON.stringify({
-      candidates: [{
-        content: { parts: [{ text: "Taxi 30 dirhams client Atlas" }] },
-      }],
-    }));
+    return Promise.resolve(
+      new Response(JSON.stringify({
+        candidates: [{
+          content: { parts: [{ text: "Taxi 30 dirhams client Atlas" }] },
+        }],
+      })),
+    );
   }) as typeof fetch;
   try {
     const text = await transcribeAudio(
@@ -60,7 +72,10 @@ Deno.test("a voice note goes to Gemini inline, with the key in a header", async 
       new Uint8Array([1, 2, 3]),
       "audio/ogg",
     );
-    assertEquals(text, "Taxi 30 dirhams client Atlas");
+    assertEquals(text, {
+      text: "Taxi 30 dirhams client Atlas",
+      language: "fr",
+    });
     assertEquals(
       seen[0].url,
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",

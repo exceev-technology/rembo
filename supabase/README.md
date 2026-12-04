@@ -107,6 +107,9 @@ Une seule clé, dans les règles : ne pas multiplier les projets pour contourner
 Pour la lecture d’un ticket, le serveur abandonne après 14 s et l’appli après 16 s : le formulaire s’ouvre alors avec ce que le téléphone a lu. Personne n’attend plus longtemps.
 Les photos passent par la porte compatible OpenAI de Gemini (`…/v1beta/openai`) ; les notes vocales par son API d’origine (`…/v1beta`, audio OGG de WhatsApp envoyé tel quel). `RECEIPT_MODEL` et `TRANSCRIBE_MODEL` : le modèle Flash proposé par AI Studio au moment du déploiement.
 
+- **Réponse vocale** : à une note vocale, REMBO répond par une note vocale, en français si la personne parle français, en arabe si elle parle darija ou arabe. Activée par `SPEECH_MODEL` (un modèle Gemini de synthèse vocale, ex. `gemini-3.8-flash-tts`), avec l’adresse et la clé de `TRANSCRIBE_*` ; `SPEECH_FALLBACK_MODEL` et `SPEECH_VOICE` sont facultatifs. Sans ce secret, ou si la voix échoue, le texte part seul.
+- **Une seule question à la fois** : REMBO demande ce qui manque (montant, objet, catégorie), puis relit la dépense. « Oui », écrit ou dit, n’envoie que ce qui vient d’être relu.
+- **Limite** : photos et notes vocales comptent dans les lectures du jour de la personne (`RECEIPT_DAILY_LIMIT`, 40 par défaut, partagées avec l’application).
 - **Note vocale** (darija, français) : gardée, écoutable dans l’application, **transcrite** (Gemini, ou Whisper) puis comprise comme un texte. Autres moteurs possibles :
 
 | Choix | Secrets |
@@ -175,3 +178,29 @@ Le service d’envoi intégré de Supabase n’envoie que quelques e-mails par h
    - *Emails* → *Templates* : « Confirm signup » et « Reset password », coller `supabase/templates/confirmation.html` et `recovery.html` (sujets dans `config.toml`).
    - *Sign In / Providers* → *Email* : longueur du code (Email OTP length) à 6.
    - *Rate Limits* : e-mails par heure, par exemple 30.
+
+### Assistant de dépenses dans l’application
+
+L’écran REMBO propose un brouillon à relire dans le formulaire
+existant. Il peut aussi afficher les règles de remboursement configurées et
+l’état des dépenses de la personne connectée. Le fil de chat vit dans l’écran
+pendant cette première version.
+
+Déployer `expense-chat` et configurer `CHAT_API_URL`, `CHAT_API_KEY` et
+`CHAT_MODEL` comme pour le lecteur. Sur un projet de démonstration uniquement,
+`CHAT_USE_RECEIPT_ENGINE=true` permet de réutiliser le moteur configuré.
+L’assistant partage le quota de lectures serveur associé au compte.
+
+Pour joindre un audio au chat sur le projet de démonstration, activer
+`CHAT_USE_TRANSCRIBE_ENGINE=true` pour réutiliser Gemini et sa clé existante.
+Si `SPEECH_MODEL` est configuré, une réponse conversationnelle à un audio
+peut aussi être écoutée dans le chat. La réponse écrite reste disponible
+lorsque la voix échoue ou quand le chat affiche des données de REMBO.
+
+Pour utiliser un autre moteur de transcription, configurer par exemple Whisper via
+`CHAT_TRANSCRIBE_API_URL`, `CHAT_TRANSCRIBE_MODEL` et
+`CHAT_TRANSCRIBE_API_KEY`. Par exemple, pour des données fictives, utiliser
+`https://api.groq.com/openai/v1`, le modèle `whisper-large-v3` et
+`CHAT_TRANSCRIBE_SHARED_ENGINE=fictitious-data-only`. Définir les clés dans
+les secrets Supabase. Whisper transcrit l’audio et Gemini produit la réponse
+vocale. Le webhook WhatsApp garde son propre parcours de réponse vocale.

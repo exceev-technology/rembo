@@ -6,6 +6,7 @@ import '../accountant/export_tab.dart';
 import '../accountant/overview_tab.dart';
 import '../collaborator/expenses_tab.dart';
 import '../collaborator/home_tab.dart';
+import '../chat/expense_chat_screen.dart';
 import '../common/activity_tab.dart';
 import '../common/profile_tab.dart';
 import '../manager/exceptions_tab.dart';
@@ -30,6 +31,7 @@ enum ShellTab {
   exceptions,
   exports,
   activity,
+  chat,
   profile,
 }
 
@@ -92,6 +94,12 @@ class _RoleShellState extends State<RoleShell>
     Icons.person_outline_rounded,
     Icons.person_rounded,
   );
+  static const _chat = _TabSpec(
+    ShellTab.chat,
+    'Chat',
+    Icons.sms_outlined,
+    Icons.sms_rounded,
+  );
 
   static List<_TabSpec> _tabsOf(UserRole role) => switch (role) {
     UserRole.employee => const [_home, _expenses, _activity, _profile],
@@ -124,13 +132,14 @@ class _RoleShellState extends State<RoleShell>
     ],
   };
 
-  static Widget _body(ShellTab tab) => switch (tab) {
+  static Widget _body(ShellTab tab, {required bool active}) => switch (tab) {
     ShellTab.home => const HomeTab(),
     ShellTab.overview => const OverviewTab(),
     ShellTab.expenses => const ExpensesTab(),
     ShellTab.exceptions => const ExceptionsTab(),
     ShellTab.exports => const ExportTab(),
     ShellTab.activity => const ActivityTab(),
+    ShellTab.chat => ExpenseChatScreen(active: active),
     ShellTab.profile => const ProfileTab(),
   };
 
@@ -144,13 +153,18 @@ class _RoleShellState extends State<RoleShell>
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    _tabs = _tabsOf(state.role);
+    final chatAvailable =
+        state.user?.companyId != null && !state.isLocal && !state.isDemo;
+    _tabs = [..._tabsOf(state.role), if (chatAvailable) _chat];
     return ShellTabs(
       notifier: _index,
       child: ValueListenableBuilder<int>(
         valueListenable: _index,
         builder: (context, index, _) {
           final current = index.clamp(0, _tabs.length - 1);
+          final chatTyping =
+              _tabs[current].tab == ShellTab.chat &&
+              MediaQuery.viewInsetsOf(context).bottom > 0;
           return Scaffold(
             backgroundColor: RemboColors.background,
             body: RemboBackground(
@@ -158,24 +172,33 @@ class _RoleShellState extends State<RoleShell>
                 children: [
                   if (state.isDemo) const _DemoBanner(),
                   Expanded(
-                    child: MediaQuery.removePadding(
-                      context: context,
-                      removeTop: state.isDemo,
-                      child: AnimatedBuilder(
-                        animation: _tabIn,
-                        builder: (context, child) {
-                          final t = Curves.easeOutCubic.transform(_tabIn.value);
-                          return Opacity(
-                            opacity: t,
-                            child: Transform.translate(
-                              offset: Offset(0, 10 * (1 - t)),
-                              child: child,
-                            ),
-                          );
-                        },
-                        child: IndexedStack(
-                          index: current,
-                          children: [for (final t in _tabs) _body(t.tab)],
+                    child: Builder(
+                      // Use the body's MediaQuery after Scaffold consumes
+                      // the keyboard inset; nested tabs share that space.
+                      builder: (bodyContext) => MediaQuery.removePadding(
+                        context: bodyContext,
+                        removeTop: state.isDemo,
+                        child: AnimatedBuilder(
+                          animation: _tabIn,
+                          builder: (context, child) {
+                            final t = Curves.easeOutCubic.transform(
+                              _tabIn.value,
+                            );
+                            return Opacity(
+                              opacity: t,
+                              child: Transform.translate(
+                                offset: Offset(0, 10 * (1 - t)),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: IndexedStack(
+                            index: current,
+                            children: [
+                              for (var i = 0; i < _tabs.length; i++)
+                                _body(_tabs[i].tab, active: i == current),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -183,19 +206,24 @@ class _RoleShellState extends State<RoleShell>
                 ],
               ),
             ),
-            bottomNavigationBar: NavigationBar(
-              selectedIndex: current,
-              onDestinationSelected: (i) => _index.value = i,
-              destinations: [
-                for (final t in _tabs)
-                  NavigationDestination(
-                    key: ValueKey('tab-${t.tab.name}'),
-                    icon: _TabIcon(t, state, selected: false),
-                    selectedIcon: _TabIcon(t, state, selected: true),
-                    label: tr(t.label),
+            bottomNavigationBar: chatTyping
+                ? null
+                : NavigationBar(
+                    selectedIndex: current,
+                    onDestinationSelected: (i) => _index.value = i,
+                    destinations: [
+                      for (final t in _tabs)
+                        NavigationDestination(
+                          key: ValueKey('tab-${t.tab.name}'),
+                          icon: _TabIcon(t, state, selected: false),
+                          selectedIcon: _TabIcon(t, state, selected: true),
+                          label: tr(t.label),
+                          tooltip: t.tab == ShellTab.chat
+                              ? tr('Ouvrir le chat REMBO')
+                              : null,
+                        ),
+                    ],
                   ),
-              ],
-            ),
           );
         },
       ),
@@ -211,6 +239,25 @@ class _TabIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (spec.tab == ShellTab.chat) {
+      return Container(
+        key: ValueKey(selected ? 'chat-highlight-selected' : 'chat-highlight'),
+        width: 42,
+        height: 28,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? RemboColors.indigo : RemboColors.surface,
+          borderRadius: BorderRadius.circular(RemboRadius.pill),
+          border: selected ? null : Border.all(color: RemboColors.border),
+        ),
+        child: Icon(
+          selected ? spec.selectedIcon : spec.icon,
+          size: 20,
+          color: selected ? Colors.white : RemboColors.indigo,
+        ),
+      );
+    }
+
     final count = switch (spec.tab) {
       ShellTab.activity => state.unreadCount,
       ShellTab.exceptions => state.toReview.length,
@@ -218,6 +265,7 @@ class _TabIcon extends StatelessWidget {
     };
     final icon = Icon(
       selected ? spec.selectedIcon : spec.icon,
+      size: 22,
       color: selected ? RemboColors.indigo : RemboColors.muted,
     );
     return count == 0
