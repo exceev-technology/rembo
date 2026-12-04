@@ -54,9 +54,31 @@ export type Clarification = {
 
 export type SourceLanguage = "fr" | "ar" | "darija";
 export type SummaryPeriod = "this_month" | "last_month" | "last_7_days";
+export const EXPENSE_DETAIL_FIELDS = [
+  "all",
+  "supplier",
+  "amount",
+  "date",
+  "category",
+  "project",
+  "reason",
+  "status",
+  "receipt",
+  "vat",
+  "decision_reason",
+] as const;
+export type ExpenseDetailLookup = {
+  kind: "detail";
+  query: string;
+  field: typeof EXPENSE_DETAIL_FIELDS[number];
+  date?: string;
+  amountCents?: number;
+  latest: boolean;
+};
 export type Lookup =
   | { kind: "policy" | "status"; query: string }
-  | { kind: "summary"; query: string; period: SummaryPeriod };
+  | { kind: "summary"; query: string; period: SummaryPeriod }
+  | ExpenseDetailLookup;
 
 type DraftResponse = { clarification?: Clarification; reply?: string };
 
@@ -171,6 +193,21 @@ function readLookup(value: Record<string, unknown>): Lookup | undefined {
   const query = text(value.query, 80) ?? "";
   if (value.lookup === "policy" || value.lookup === "status") {
     return { kind: value.lookup, query };
+  }
+  if (value.lookup === "detail") {
+    const field = EXPENSE_DETAIL_FIELDS.find((key) =>
+      key === value.detail_field
+    );
+    const date = toDay(text(value.detail_date, 20));
+    const amountCents = cents(value.detail_amount_mad);
+    return {
+      kind: "detail",
+      query,
+      field: field ?? "all",
+      ...(date ? { date } : {}),
+      ...(amountCents ? { amountCents } : {}),
+      latest: value.latest === true,
+    };
   }
   const period = value.period;
   if (
@@ -359,6 +396,7 @@ export type SessionContext = {
   role: "employee" | "manager" | "accountant";
   navigation: readonly string[];
   preferred_language: "fr" | "ar";
+  current_date: string;
 };
 
 type ConversationConfig =

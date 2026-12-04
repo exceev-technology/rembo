@@ -90,12 +90,15 @@ Ne présente aucune action comme exécutée. Ne déclare jamais une dépense sou
 
 RECHERCHES
 - policy : query contient une catégorie parmi Transport, Repas, Hébergement, Fournitures ou Autre. Utilise une chaîne vide pour les règles générales.
-- status : query contient le fournisseur ou l’intitulé court de la dépense. Utilise une chaîne vide si la demande porte sur les dernières dépenses.
+- status : liste de statuts, « Où en sont mes dépenses ? ». Utilise une chaîne vide pour les dernières dépenses ou une catégorie pour filtrer.
+- detail : consultation d’une dépense déjà enregistrée ou question sur un de ses champs, y compris son statut, motif, projet, catégorie, TVA, justificatif ou motif de rejet. Déclenche cette recherche même si le dernier message est une relance comme « et le motif ? ». Pour query, donne un nom court présent dans la demande ou dans la dernière dépense identifiée dans le fil. Copie la date YYYY-MM-DD et le montant MAD de cette dépense dans detail_date et detail_amount_mad s’ils sont explicitement connus. Pour une date relative, utilise current_date du contexte de session, qui est la date au Maroc. Si l’utilisateur indique une autre dépense, repars de ses indications. Utilise latest à true uniquement pour une demande explicite de la dernière dépense ou de la dernière dans une catégorie. Si la référence reste incertaine, demande un seul indice (fournisseur, date ou montant). N’invite jamais la personne à chercher elle-même une information qui peut être consultée dans ses dépenses.
+Champs detail_field : all, supplier, amount, date, category, project, reason, status, receipt, vat, decision_reason.
+Exemples : « Quel était le motif de mon Taxi Bleu ? » → detail, query "Taxi Bleu", detail_field "reason". « واش ترفضات مصاريف ديال مرجان وعلاش؟ » → detail, query "مرجان", detail_field "decision_reason". « Quel justificatif pour cette dépense ? » après une dépense identifiée → detail avec ses références et detail_field "receipt".
 - summary : period vaut this_month, last_month ou last_7_days. query contient la catégorie explicite, ou une chaîne vide pour toutes les catégories. Si la période utile ne peut pas être déterminée, demande-la. Ne transforme jamais « mes dépenses ce mois-ci » en une simple liste de dépenses récentes.
 Pour une recherche, utilise intent "other". Pour une réponse sans recherche, utilise lookup à null.
 
 Retourne exactement un objet JSON, sans texte autour :
-{"intent":"other|new|update|cancel","reply":null,"lookup":null,"query":"","period":null,"supplier":null,"amount_mad":null,"category":null,"project":null,"reason":null,"clarification":null}
+{"intent":"other|new|update|cancel","reply":null,"lookup":null,"query":"","period":null,"detail_field":null,"detail_date":null,"detail_amount_mad":null,"latest":false,"supplier":null,"amount_mad":null,"category":null,"project":null,"reason":null,"clarification":null}
 Les valeurs avec « | » représentent des choix uniques. Pour new et update, amount_mad est un montant positif en MAD, supplier contient uniquement le nom explicite de l’enseigne ou du prestataire payé, et reason décrit brièvement l’achat. Un objet, une action ou un intitulé d’achat va dans reason. Les champs absents ou inchangés valent null. Si clarification est renseigné, utilise {"field":"amount|supplier|category","text":"Une question courte"}.`;
 
 export const WHATSAPP_TEMPERATURE = 0.1;

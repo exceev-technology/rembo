@@ -289,3 +289,187 @@ Deno.test("summary periods include only the requested calendar days", () => {
     through: "2026-01-03",
   });
 });
+
+Deno.test({
+  name:
+    "chat answers actual expense details, disambiguates and follows up under the caller's account",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const config = {
+      SUPABASE_URL: "http://supabase.local",
+      SUPABASE_ANON_KEY: "test-anon",
+      SUPABASE_SERVICE_ROLE_KEY: "test-service",
+      CHAT_API_URL: "http://gemini.local/v1beta/openai",
+      CHAT_MODEL: "test-chat",
+    };
+    const previous = Object.fromEntries(
+      Object.keys(config).map((key) => [key, Deno.env.get(key)]),
+    );
+    for (const [key, value] of Object.entries(config)) Deno.env.set(key, value);
+    const original = globalThis.fetch;
+    let next: Record<string, unknown> = {};
+    let read = 0;
+    let queried: URL | undefined;
+    const expense = {
+      id: "expense-a",
+      supplier_name: "Taxi Bleu",
+      expense_date: "2026-11-12",
+      amount_cents: 8500,
+      vat_cents: 0,
+      currency: "MAD",
+      foreign_amount_cents: null,
+      category: "Transport",
+      project: "Atlas",
+      reason: "Trajet vers le rendez-vous client",
+      status: "rejected",
+      receipt_path: "customer/private-receipt.pdf",
+      flags: [],
+    };
+    const otherExpense = {
+      ...expense,
+      id: "expense-b",
+      expense_date: "2026-11-04",
+      amount_cents: 4500,
+      reason: "Autre déplacement",
+    };
+    globalThis.fetch = async (input, init) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      const auth = req.headers.get("authorization");
+      const path = url.pathname;
+      if (path.endsWith("/user")) {
+        return Response.json({ id: "customer", aud: "authenticated" });
+      }
+      if (path.endsWith("/my_role")) return Response.json("manager");
+      if (path.endsWith("/take_receipt_reading_logged")) {
+        return Response.json(1);
+      }
+      if (path.endsWith("/chat/completions")) {
+        const body = JSON.stringify(await req.json());
+        assertStringIncludes(body, "detail_field");
+        assertStringIncludes(body, "current_date");
+        assert(!body.includes("private-receipt.pdf"));
+        return Response.json({
+          choices: [{ message: { content: JSON.stringify(next) } }],
+        });
+      }
+      if (path.endsWith("/expenses")) {
+        read++;
+        queried = url;
+        assertEquals(auth, "Bearer customer-session");
+        assertEquals(url.searchParams.get("employee_id"), "eq.customer");
+        if (
+          url.searchParams.get("amount_cents") === "eq.8500" ||
+          url.searchParams.get("expense_date") === "eq.2026-11-12"
+        ) {
+          return Response.json([expense]);
+        }
+        if (
+          url.searchParams.getAll("or").some((filter) =>
+            filter.includes("Inconnu")
+          )
+        ) {
+          return Response.json([]);
+        }
+        return Response.json([expense, otherExpense]);
+      }
+      if (path.endsWith("/status_events")) {
+        assertEquals(auth, "Bearer customer-session");
+        assertEquals(url.searchParams.get("expense_id"), "eq.expense-a");
+        assertEquals(url.searchParams.get("to_status"), "eq.rejected");
+        return Response.json([{
+          reason: "Le justificatif ne correspond pas au trajet.",
+        }]);
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    };
+    try {
+      const ask = async (message: string, history: unknown[] = []) => {
+        const response = await handle(
+          new Request("http://chat.local", {
+            method: "POST",
+            headers: { authorization: "Bearer customer-session" },
+            body: JSON.stringify({ message, history }),
+          }),
+        );
+        assertEquals(response.status, 200);
+        return await response.json();
+      };
+
+      next = {
+        intent: "other",
+        reply: "Consultez vos dépenses pour trouver ces détails.",
+      };
+      const ambiguous = await ask(
+        "Quels sont les détails de ma dépense de Taxi Bleu ?",
+      );
+      assertStringIncludes(ambiguous.reply, "plusieurs dépenses");
+      assertStringIncludes(ambiguous.reply, "85,00 MAD");
+      assertStringIncludes(ambiguous.reply, "45,00 MAD");
+      assert(!ambiguous.reply.includes("Consultez"));
+      assertEquals(queried?.searchParams.getAll("or").length, 2);
+
+      next = {
+        intent: "other",
+        lookup: "detail",
+        query: "Taxi Bleu",
+        detail_field: "all",
+        detail_date: "2026-11-12",
+      };
+      const details = await ask(
+        "Donne-moi les détails de celle du 12 novembre.",
+      );
+      assertStringIncludes(details.reply, "**Projet ou client** : Atlas");
+      assertStringIncludes(
+        details.reply,
+        "**Motif** : Trajet vers le rendez-vous client",
+      );
+      assertStringIncludes(
+        details.reply,
+        "**Justificatif** : Joint à la dépense",
+      );
+      assert(!details.reply.includes("private-receipt.pdf"));
+
+      next = { intent: "other", lookup: "detail", detail_field: "reason" };
+      const history = [{ author: "rembo", body: details.reply }];
+      const followUp = await ask("Et le motif ?", history);
+      assertStringIncludes(
+        followUp.reply,
+        "**Motif** : Trajet vers le rendez-vous client",
+      );
+      assertEquals(queried?.searchParams.get("expense_date"), "eq.2026-11-12");
+      assertEquals(queried?.searchParams.get("amount_cents"), "eq.8500");
+
+      next = {
+        intent: "other",
+        lookup: "detail",
+        query: "Taxi Bleu",
+        detail_amount_mad: 85,
+        detail_field: "decision_reason",
+      };
+      const rejected = await ask("لماذا رُفض هذا المصروف؟", history);
+      assertStringIncludes(rejected.reply, "**الحالة** : مرفوضة");
+      assertStringIncludes(
+        rejected.reply,
+        "Le justificatif ne correspond pas au trajet.",
+      );
+
+      next = {
+        intent: "other",
+        lookup: "detail",
+        query: "Inconnu",
+        detail_field: "receipt",
+      };
+      const missing = await ask("Ai-je un reçu pour ma dépense Inconnu ?");
+      assertStringIncludes(missing.reply, "aucune dépense personnelle");
+      assertEquals(read, 5);
+    } finally {
+      globalThis.fetch = original;
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) Deno.env.delete(key);
+        else Deno.env.set(key, value);
+      }
+    }
+  },
+});

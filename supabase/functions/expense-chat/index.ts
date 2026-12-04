@@ -31,6 +31,8 @@ import {
   spokenAmount,
 } from "../whatsapp-webhook/phrases.ts";
 
+import { directExpenseQuestion, expenseDetails } from "./expense_details.ts";
+
 const env = (name: string) => Deno.env.get(name) ?? "";
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
@@ -211,11 +213,10 @@ export async function handle(request: Request): Promise<Response> {
         role,
         navigation: NAVIGATION[role],
         preferred_language: preferredLanguage,
+        current_date: moroccoDay(),
       },
     },
   );
-  if (!result) return json({ error: "assistant_unavailable" }, 503);
-
   const respond = async (
     answer: { text: string; spoken: string },
     proposal: Draft | null,
@@ -239,6 +240,35 @@ export async function handle(request: Request): Promise<Response> {
     }
     return json({ message, draft: proposal, reply: answer.text, voice });
   };
+
+  const requested = result?.intent === "other" ? result.lookup : undefined;
+  const direct = directExpenseQuestion(message, history);
+  if (requested?.kind === "detail") {
+    // Older models sometimes omit the date/amount when a follow-up is clear.
+    const focus = direct &&
+        (!requested.query ||
+          requested.query.toLowerCase() === direct.query.toLowerCase())
+      ? direct
+      : null;
+    const answer = await expenseDetails(asUser, user.id, {
+      ...requested,
+      query: requested.query || focus?.query || "",
+      date: requested.date ?? focus?.date,
+      amountCents: requested.amountCents ?? focus?.amountCents,
+      latest: requested.latest || !!focus?.latest,
+    }, lang);
+    return answer ? respond(answer, draft) : json({ error: "server" }, 500);
+  }
+  if (
+    direct &&
+    (!result ||
+      (result.intent === "other" &&
+        (!requested || requested.kind === "status")))
+  ) {
+    const answer = await expenseDetails(asUser, user.id, direct, lang);
+    return answer ? respond(answer, draft) : json({ error: "server" }, 500);
+  }
+  if (!result) return json({ error: "assistant_unavailable" }, 503);
 
   if (result.intent === "other") {
     if (result.lookup?.kind === "summary") {
