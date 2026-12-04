@@ -2,6 +2,8 @@ import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { decodeBase64, encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { transcribeAudio } from "../_shared/engines.ts";
 import { handle, readDraft, summaryDates } from "./index.ts";
+import { moroccoDay } from "../_shared/morocco_calendar.ts";
+import { directExpenseList, namedExpenseFollowUp } from "./expense_details.ts";
 
 Deno.test({
   name:
@@ -310,6 +312,8 @@ Deno.test({
     const original = globalThis.fetch;
     let next: Record<string, unknown> = {};
     let read = 0;
+    let completions = 0;
+    let emptyList = false;
     let queried: URL | undefined;
     const expense = {
       id: "expense-a",
@@ -333,6 +337,16 @@ Deno.test({
       amount_cents: 4500,
       reason: "Autre déplacement",
     };
+    const milk = {
+      ...expense,
+      id: "expense-milk",
+      supplier_name: "Marjane",
+      expense_date: moroccoDay(),
+      amount_cents: 1200,
+      reason: "Lait entier",
+      category: "Autre",
+      status: "draft",
+    };
     globalThis.fetch = async (input, init) => {
       const req = new Request(input, init);
       const url = new URL(req.url);
@@ -346,6 +360,7 @@ Deno.test({
         return Response.json(1);
       }
       if (path.endsWith("/chat/completions")) {
+        completions++;
         const body = JSON.stringify(await req.json());
         assertStringIncludes(body, "detail_field");
         assertStringIncludes(body, "current_date");
@@ -359,6 +374,21 @@ Deno.test({
         queried = url;
         assertEquals(auth, "Bearer customer-session");
         assertEquals(url.searchParams.get("employee_id"), "eq.customer");
+        if (url.searchParams.get("limit") === "13") {
+          assertEquals(url.searchParams.getAll("expense_date"), [
+            `gte.${moroccoDay()}`,
+            `lte.${moroccoDay()}`,
+          ]);
+          return Response.json(emptyList ? [] : [milk]);
+        }
+        if (
+          url.searchParams.getAll("or").some((filter) =>
+            /\*(?:lait|ait)\*/i.test(filter)
+          )
+        ) {
+          return Response.json([milk]);
+        }
+
         if (
           url.searchParams.get("amount_cents") === "eq.8500" ||
           url.searchParams.get("expense_date") === "eq.2026-11-12"
@@ -464,6 +494,45 @@ Deno.test({
       const missing = await ask("Ai-je un reçu pour ma dépense Inconnu ?");
       assertStringIncludes(missing.reply, "aucune dépense personnelle");
       assertEquals(read, 5);
+
+      const initialCalls = completions;
+      const today = await ask("Liste de mes dépenses de ce jour");
+      assertStringIncludes(today.reply, "**Dépenses d’aujourd’hui**");
+      assertStringIncludes(
+        today.reply,
+        "• **Marjane** · Lait entier · 12,00 MAD · Brouillon",
+      );
+      assert(!("lookup" in today));
+      const informal = await ask(
+        "Les dépenses que j’ai eu a effectuer ce jour",
+      );
+      assertEquals(informal.reply, today.reply);
+      const arabic = await ask("عطيني مصاريف اليوم");
+      assertStringIncludes(arabic.reply, "**مصاريف اليوم**");
+      assertStringIncludes(arabic.reply, "مسودة");
+
+      const oldReply = [{
+        author: "rembo",
+        body:
+          "Pour consulter vos dépenses, rendez-vous dans l’écran Dépenses. Souhaitez-vous des précisions sur un achat en particulier ?",
+      }];
+      const typo = await ask("Oui. Achat de 'ait", oldReply);
+      const named = await ask("Oui sur achat de lait", oldReply);
+      assertStringIncludes(named.reply, "**Motif** : Lait entier");
+      assertStringIncludes(named.reply, "**Montant** : 12,00 MAD");
+      assertEquals(typo.reply, named.reply);
+      const afterList = await ask("Oui sur achat de lait", [{
+        author: "rembo",
+        body: today.reply,
+      }]);
+      assertEquals(afterList.reply, named.reply);
+
+      emptyList = true;
+      assertStringIncludes(
+        (await ask("Mes dépenses d’aujourd’hui")).reply,
+        "Aucune dépense enregistrée",
+      );
+      assertEquals(completions, initialCalls);
     } finally {
       globalThis.fetch = original;
       for (const [key, value] of Object.entries(previous)) {
@@ -472,4 +541,29 @@ Deno.test({
       }
     }
   },
+});
+
+Deno.test("daily shortcuts distinguish listings, totals and expense declarations", () => {
+  assertEquals(directExpenseList("Mes dépenses d’hier")?.period, "yesterday");
+  assertEquals(directExpenseList("Combien ai-je dépensé aujourd’hui ?"), null);
+  assertEquals(
+    directExpenseList("Compare mes dépenses d’hier et d’aujourd’hui"),
+    null,
+  );
+  assertEquals(directExpenseList("Dépenses de transport de ce jour"), null);
+  assertEquals(namedExpenseFollowUp("Achat de lait", []), null);
+  assertEquals(
+    namedExpenseFollowUp("Oui sur achat de lait à 12 DH", [
+      { author: "rembo", body: "Quelle dépense ?" },
+    ]),
+    null,
+  );
+  assertEquals(summaryDates("today", "2026-01-01"), {
+    from: "2026-01-01",
+    through: "2026-01-01",
+  });
+  assertEquals(summaryDates("yesterday", "2026-01-01"), {
+    from: "2025-12-31",
+    through: "2025-12-31",
+  });
 });

@@ -31,7 +31,13 @@ import {
   spokenAmount,
 } from "../whatsapp-webhook/phrases.ts";
 
-import { directExpenseQuestion, expenseDetails } from "./expense_details.ts";
+import {
+  directExpenseList,
+  directExpenseQuestion,
+  expenseDetails,
+  expenseList,
+  namedExpenseFollowUp,
+} from "./expense_details.ts";
 
 const env = (name: string) => Deno.env.get(name) ?? "";
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -201,22 +207,6 @@ export async function handle(request: Request): Promise<Response> {
   if (message.length > MAX_MESSAGE_LENGTH) return json({ error: "size" }, 413);
 
   let draft = readDraft(body.draft);
-  const result = await understand(
-    model,
-    history,
-    draft,
-    message,
-    lang === "ar" ? "Modern Standard Arabic" : "French",
-    {
-      channel: "app",
-      session: {
-        role,
-        navigation: NAVIGATION[role],
-        preferred_language: preferredLanguage,
-        current_date: moroccoDay(),
-      },
-    },
-  );
   const respond = async (
     answer: { text: string; spoken: string },
     proposal: Draft | null,
@@ -241,6 +231,39 @@ export async function handle(request: Request): Promise<Response> {
     return json({ message, draft: proposal, reply: answer.text, voice });
   };
 
+  const list = directExpenseList(message);
+  if (list) {
+    const answer = await expenseList(
+      asUser,
+      user.id,
+      list,
+      summaryDates(list.period, moroccoDay()),
+      lang,
+    );
+    return answer ? respond(answer, draft) : json({ error: "server" }, 500);
+  }
+  const named = namedExpenseFollowUp(message, history);
+  if (named) {
+    const answer = await expenseDetails(asUser, user.id, named, lang);
+    return answer ? respond(answer, draft) : json({ error: "server" }, 500);
+  }
+
+  const result = await understand(
+    model,
+    history,
+    draft,
+    message,
+    lang === "ar" ? "Modern Standard Arabic" : "French",
+    {
+      channel: "app",
+      session: {
+        role,
+        navigation: NAVIGATION[role],
+        preferred_language: preferredLanguage,
+        current_date: moroccoDay(),
+      },
+    },
+  );
   const requested = result?.intent === "other" ? result.lookup : undefined;
   const direct = directExpenseQuestion(message, history);
   if (requested?.kind === "detail") {
@@ -271,6 +294,17 @@ export async function handle(request: Request): Promise<Response> {
   if (!result) return json({ error: "assistant_unavailable" }, 503);
 
   if (result.intent === "other") {
+    if (result.lookup?.kind === "list") {
+      const lookup = result.lookup;
+      const answer = await expenseList(
+        asUser,
+        user.id,
+        lookup,
+        summaryDates(lookup.period, moroccoDay()),
+        lang,
+      );
+      return answer ? respond(answer, draft) : json({ error: "server" }, 500);
+    }
     if (result.lookup?.kind === "summary") {
       const { period, query: category } = result.lookup;
       const { from, through } = summaryDates(period, moroccoDay());
@@ -364,6 +398,12 @@ export async function handle(request: Request): Promise<Response> {
 export function summaryDates(period: SummaryPeriod, today: string) {
   const date = new Date(today + "T00:00:00.000Z");
   let through = today;
+  if (period === "today") return { from: today, through: today };
+  if (period === "yesterday") {
+    date.setUTCDate(date.getUTCDate() - 1);
+    const yesterday = date.toISOString().slice(0, 10);
+    return { from: yesterday, through: yesterday };
+  }
   if (period === "last_7_days") {
     date.setUTCDate(date.getUTCDate() - 6);
   } else {

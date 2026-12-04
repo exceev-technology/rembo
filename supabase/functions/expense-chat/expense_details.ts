@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import type {
   ExpenseDetailLookup,
+  ExpenseListLookup,
   Turn,
 } from "../whatsapp-webhook/conversation.ts";
 import {
@@ -54,6 +55,53 @@ const clean = (value: string) =>
 const select = (lang: Lang, fr: string, ar: string) => lang === "ar" ? ar : fr;
 
 type DetailField = ExpenseDetailLookup["field"];
+
+/** Explicit daily requests need only the authorized expense records. */
+export function directExpenseList(message: string): ExpenseListLookup | null {
+  const normalized = message.normalize("NFKC").trim();
+  const today = /\b(?:ce jour|aujourd['’]hui)\b|اليوم|\b(?:lyoum|lyom)\b/iu
+    .test(normalized);
+  const yesterday = /\bhier\b|(?:أمس|البارح)|\blbare[7h]\b/iu.test(normalized);
+  const period = today === yesterday ? null : today ? "today" : "yesterday";
+  if (
+    !period ||
+    !/\bdépenses\b|(?:مصاريف|المصاريف|النفقات)|\bmasarif\b/iu.test(normalized)
+  ) return null;
+  if (
+    /\b(?:total|combien|somme|compare|ajoute|crée|modifie|supprime|remboursement|politique|règle|plafond)\b|(?:المجموع|مجموع|كم |شحال|إجمالي|أضف|حذف|سياسة)/iu
+      .test(normalized)
+  ) return null;
+  if (
+    /\b(?:transport|repas|hébergement|fournitures|courses|projet|client|validées?|rejetées?|remboursées?|brouillons?|professionnelles?|personnelles?|factures?)\b|(?:النقل|الأكل|الإقامة|اللوازم|المشروع|العميل|المرفوضة|المعتمدة)/iu
+      .test(normalized)
+  ) return null;
+  return { kind: "list", query: "", period };
+}
+
+/** A named purchase in response to REMBO asking which expense to look up. */
+export function namedExpenseFollowUp(
+  message: string,
+  history: Turn[],
+): ExpenseDetailLookup | null {
+  const last = history.at(-1);
+  if (
+    last?.author !== "rembo" ||
+    !/achat en particulier|dépense en particulier|quelle dépense|information spécifique concernant cette dépense|de quelle dépense|^\*\*(?:Dépenses|مصاريف) (?:du|d’aujourd’hui|d’hier|اليوم|أمس)/iu
+      .test(last.body)
+  ) return null;
+  const input = message.trim();
+  const agreed = input.match(/^oui[ ,.]+(?:sur|pour)\s+(.+)$/iu)?.[1];
+  const subject = agreed ?? input.replace(/^oui[ ,.]+/iu, "");
+  const purchase = subject.match(
+    /^(?:(?:l['’])?achat|la dépense)\s+d(?:e\s+|['’])(.+)$/iu,
+  )?.[1];
+  const query = (purchase ?? agreed)?.trim();
+  if (
+    !query || query.length > 80 || query.split(/\s+/).length > 7 ||
+    /\p{N}|\b(?:ajoute|crée|enregistre|modifier|supprimer)\b/iu.test(query)
+  ) return null;
+  return { kind: "detail", query, field: "all", latest: false };
+}
 
 /** Fallback for direct field questions when an older model omits the lookup. */
 export function directExpenseQuestion(
@@ -112,18 +160,110 @@ export function directExpenseQuestion(
   };
 }
 
+type ListedExpense = Pick<
+  Expense,
+  | "supplier_name"
+  | "expense_date"
+  | "amount_cents"
+  | "currency"
+  | "foreign_amount_cents"
+  | "category"
+  | "reason"
+  | "status"
+>;
+
+const expenseName = (e: ListedExpense, lang: Lang) =>
+  clean(e.supplier_name) || clean(e.category) ||
+  select(lang, "Fournisseur non renseigné", "المورد غير محدد");
+
+function expenseAmount(e: ListedExpense) {
+  return e.status === "draft" && e.amount_cents === 0 && !e.foreign_amount_cents
+    ? null
+    : e.currency !== "MAD" && e.foreign_amount_cents != null
+    ? mad(e.foreign_amount_cents).replace(/MAD$/, e.currency) +
+      (e.amount_cents > 0 ? ` (${mad(e.amount_cents)})` : "")
+    : mad(e.amount_cents);
+}
+
+export async function expenseList(
+  asUser: SupabaseClient,
+  userId: string,
+  lookup: ExpenseListLookup,
+  dates: { from: string; through: string },
+  lang: Lang,
+) {
+  const cap = 12;
+  let query = asUser.from("expenses").select(
+    "supplier_name,expense_date,amount_cents,currency,foreign_amount_cents,category,reason,status",
+  ).eq("employee_id", userId)
+    .gte("expense_date", dates.from).lte("expense_date", dates.through);
+  if (lookup.query) query = query.eq("category", lookup.query);
+  const { data, error } = await query
+    .order("expense_date", { ascending: false })
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(cap + 1).overrideTypes<ListedExpense[], { merge: false }>();
+  if (error) return null;
+  const heading = lookup.period === "today"
+    ? select(lang, "Dépenses d’aujourd’hui", "مصاريف اليوم")
+    : lookup.period === "yesterday"
+    ? select(lang, "Dépenses d’hier", "مصاريف أمس")
+    : select(
+      lang,
+      `Dépenses du ${dates.from} au ${dates.through}`,
+      `مصاريف الفترة من ${dates.from} إلى ${dates.through}`,
+    );
+  const visible = data.slice(0, cap);
+  const rows = visible.map((e) => {
+    const name = expenseName(e, lang);
+    const reason = clean(e.reason);
+    const description = reason && reason !== name ? reason : null;
+    const status = statuses[e.status]?.[lang === "ar" ? 1 : 0];
+    const date = dates.from !== dates.through ? e.expense_date : null;
+    return [`**${name}**`, description, expenseAmount(e), status, date].filter(
+      Boolean,
+    ).join(" · ");
+  });
+  const overflow = data.length > cap
+    ? select(
+      lang,
+      `J’affiche les ${cap} plus récentes. Précise un fournisseur ou une date pour affiner.`,
+      `أعرض أحدث ${cap} مصروفًا. حدّد اسم المورد أو التاريخ لتضييق البحث.`,
+    )
+    : null;
+  const body = rows.length ? rows.map((row) => `• ${row}`).join("\n") : select(
+    lang,
+    "Aucune dépense enregistrée pour cette période.",
+    "لا توجد مصاريف مسجّلة خلال هذه الفترة.",
+  );
+  const category = lookup.query
+    ? ` · ${lang === "ar" ? categoryArabic(lookup.query) : lookup.query}`
+    : "";
+  return {
+    text: [`**${heading}${category}**`, body, overflow].filter(Boolean).join(
+      "\n\n",
+    ),
+    spoken: [heading, rows.length ? rows.join(". ") : body, overflow].filter(
+      Boolean,
+    ).join(". "),
+  };
+}
+
 export async function expenseDetails(
   asUser: SupabaseClient,
   userId: string,
   lookup: ExpenseDetailLookup,
   lang: Lang,
 ) {
-  const title = (e: Expense) =>
-    clean(e.supplier_name) || clean(e.category) ||
-    select(lang, "Fournisseur non renseigné", "المورد غير محدد");
+  const title = (e: Expense) => expenseName(e, lang);
   const caption = (e: Expense) =>
     `${title(e)} · ${e.expense_date ?? "—"} · ${mad(e.amount_cents)}`;
-  const terms = lookup.query.match(/[\p{L}\p{N}\p{M}]+/gu)?.slice(0, 8) ?? [];
+  const words = lookup.query.match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+  const terms = words
+    .filter((word) =>
+      !/^(?:achat|de|du|des|la|le|les|l|d|chez|pour)$/iu.test(word)
+    )
+    .slice(0, 8);
   if (
     !terms.length && !lookup.date && lookup.amountCents === undefined &&
     !lookup.latest
@@ -182,13 +322,7 @@ export async function expenseDetails(
   const status = statuses[e.status]?.[langIndex];
   const values: Partial<Record<keyof typeof fields, string | null>> = {
     supplier: clean(e.supplier_name),
-    amount:
-      e.status === "draft" && e.amount_cents === 0 && !e.foreign_amount_cents
-        ? null
-        : e.currency !== "MAD" && e.foreign_amount_cents != null
-        ? mad(e.foreign_amount_cents).replace(/MAD$/, e.currency) +
-          (e.amount_cents > 0 ? ` (${mad(e.amount_cents)})` : "")
-        : mad(e.amount_cents),
+    amount: expenseAmount(e),
     date: e.expense_date,
     category: lang === "ar" ? categoryArabic(e.category) : e.category,
     project: clean(e.project),

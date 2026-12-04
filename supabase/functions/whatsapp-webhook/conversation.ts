@@ -53,7 +53,17 @@ export type Clarification = {
 };
 
 export type SourceLanguage = "fr" | "ar" | "darija";
-export type SummaryPeriod = "this_month" | "last_month" | "last_7_days";
+export type SummaryPeriod =
+  | "today"
+  | "yesterday"
+  | "this_month"
+  | "last_month"
+  | "last_7_days";
+export type ExpenseListLookup = {
+  kind: "list";
+  query: string;
+  period: SummaryPeriod;
+};
 export const EXPENSE_DETAIL_FIELDS = [
   "all",
   "supplier",
@@ -78,6 +88,7 @@ export type ExpenseDetailLookup = {
 export type Lookup =
   | { kind: "policy" | "status"; query: string }
   | { kind: "summary"; query: string; period: SummaryPeriod }
+  | ExpenseListLookup
   | ExpenseDetailLookup;
 
 type DraftResponse = { clarification?: Clarification; reply?: string };
@@ -211,15 +222,15 @@ function readLookup(value: Record<string, unknown>): Lookup | undefined {
   }
   const period = value.period;
   if (
-    value.lookup === "summary" &&
+    (value.lookup === "summary" || value.lookup === "list") &&
     (period === "this_month" || period === "last_month" ||
-      period === "last_7_days")
+      period === "last_7_days" || period === "today" || period === "yesterday")
   ) {
     const category = CATEGORY_NAMES.find((c) =>
       c.toLowerCase() === query.toLowerCase()
     );
     if (!query || category) {
-      return { kind: "summary", query: category ?? "", period };
+      return { kind: value.lookup, query: category ?? "", period };
     }
   }
 }
