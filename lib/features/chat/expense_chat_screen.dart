@@ -24,6 +24,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
   final _scroll = ScrollController();
   ChatHistory? _history;
   String? _account;
+  static const _historyWindow = 8;
   static const _player = MethodChannel('rembo/chat_audio');
   bool _played = false;
   String? _error;
@@ -118,7 +119,11 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
     try {
       final turns = thread.turns;
       final request = <String, Object?>{
-        'history': List.of(turns),
+        'history': turns
+            .skip(
+              turns.length > _historyWindow ? turns.length - _historyWindow : 0,
+            )
+            .toList(),
         'draft': thread.draft,
         'language': language,
       };
@@ -249,6 +254,40 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
     _scrollToLatest();
   }
 
+  Future<void> _confirmDelete(ChatHistory history, ChatThread thread) async {
+    final account = _account;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('Supprimer cette conversation ?')),
+        content: Text(tr('Cette action est définitive.')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(tr('Annuler')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(tr('Supprimer')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        confirmed != true ||
+        account != _account ||
+        !history.belongsTo(account) ||
+        !history.threads.contains(thread)) {
+      return;
+    }
+    if (identical(history.active, thread)) {
+      if (_played) unawaited(_stopPlayback());
+      _switchThread(() => history.remove(thread));
+    } else {
+      history.remove(thread);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -268,22 +307,43 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
         automaticallyImplyLeading: !widget.panel,
         scrolledUnderElevation: 0,
         actions: [
-          PopupMenuButton<ChatThread>(
+          PopupMenuButton<({ChatThread thread, bool delete})>(
             tooltip: tr('Historique des conversations'),
             icon: const Icon(Icons.history_rounded),
             enabled: sameAccount && history.threads.isNotEmpty,
-            onSelected: (item) => _switchThread(() => history.select(item)),
+            onSelected: (action) {
+              if (action.delete) {
+                unawaited(_confirmDelete(history, action.thread));
+              } else {
+                _switchThread(() => history.select(action.thread));
+              }
+            },
             itemBuilder: (_) => [
               for (final item in history.threads)
                 PopupMenuItem(
-                  value: item,
-                  child: Text(
-                    item.title ?? tr('Nouvelle conversation'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: identical(item, thread)
-                        ? const TextStyle(fontWeight: FontWeight.bold)
-                        : null,
+                  value: (thread: item, delete: false),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.title ?? tr('Nouvelle conversation'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: identical(item, thread)
+                              ? const TextStyle(fontWeight: FontWeight.bold)
+                              : null,
+                        ),
+                      ),
+                      Builder(
+                        builder: (menuContext) => IconButton(
+                          tooltip: tr('Supprimer la conversation'),
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          onPressed: () =>
+                              Navigator.of(menuContext)
+                                  .pop((thread: item, delete: true)),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
             ],

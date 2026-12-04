@@ -40,13 +40,18 @@ Deno.test("a corrected amount replaces only the amount", () => {
 
 Deno.test("an unknown category is not kept", () => {
   const u = toUnderstanding(
-    { intent: "new", supplier: "Café", amount_mad: 30, category: "Boissons" },
+    {
+      intent: "new",
+      supplier: "Marjane",
+      amount_mad: 30,
+      category: "Boissons",
+    },
     null,
   );
   assertEquals(u, {
     intent: "new",
     fields: {
-      supplier: "Café",
+      supplier: "Marjane",
       amountCents: 3000,
       category: null,
       project: null,
@@ -100,4 +105,37 @@ Deno.test("the JSON object is found inside a code block", () => {
   assertEquals(parseJson('```json\n{"intent": "cancel"}\n```'), {
     intent: "cancel",
   });
+});
+
+Deno.test("JSON compatibility keeps fenced braces inside strings and rejects partial responses", () => {
+  assertEquals(
+    parseJson('\uFEFF ```JSON  \r\n{"reply":"Texte { exemple }"}\r\n``` '),
+    {
+      reply: "Texte { exemple }",
+    },
+  );
+  assertEquals(parseJson(' ```\n{"intent":"other"}\n``` '), {
+    intent: "other",
+  });
+  assertEquals(parseJson('{"intent":"cancel"}'), { intent: "cancel" });
+  assertEquals(parseJson('Voici le JSON :\n```json\n{"intent":"other"}\n```'), {
+    intent: "other",
+  });
+  assertEquals(parseJson(' ```json\n{"intent":"new"\n``` '), null);
+  assertEquals(parseJson('[{"intent":"new"}]'), null);
+});
+
+Deno.test("the app keeps a concise purpose and rejects a purchase as a supplier", () => {
+  const result = toUnderstanding(
+    {
+      intent: "new",
+      supplier: "Taxi",
+      reason: "Trajet pour le client",
+    },
+    null,
+    true,
+  );
+  if (result?.intent !== "new") throw new Error("new draft expected");
+  assertEquals(result.fields?.supplier, null);
+  assertEquals(result.fields?.reason, "Trajet pour le client");
 });

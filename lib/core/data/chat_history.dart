@@ -123,6 +123,15 @@ class ChatHistory extends ChangeNotifier {
     _save();
   }
 
+  void remove(ChatThread thread) {
+    if (!ready || !_threads.remove(thread)) return;
+    if (identical(active, thread)) {
+      active = _threads.firstOrNull ?? ChatThread();
+    }
+    thread.voices.clear();
+    _save();
+  }
+
   void begin(ChatThread thread) {
     thread.busy = true;
     notifyListeners();

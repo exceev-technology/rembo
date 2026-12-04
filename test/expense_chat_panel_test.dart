@@ -138,6 +138,47 @@ void main() {
       expect(backend.savedProposal, '5d8356bf-45d7-4de9-b4ab-2837baf61f01');
       expect(saved.amountCents, 7500);
       expect(saved.status.name, 'draft');
+
+      await tester.tap(find.byKey(launcher));
+      await tester.pumpAndSettle();
+
+      Future<void> tapDeleteFor(String label) async {
+        await tester.tap(find.byTooltip('Historique des conversations'));
+        await tester.pumpAndSettle();
+        final row = find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
+        );
+        await tester.tap(
+          find.descendant(
+            of: row,
+            matching: find.byTooltip('Supprimer la conversation'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Supprimer cette conversation ?'), findsOneWidget);
+      }
+
+      await tapDeleteFor('Taxi 60 DH');
+      await tester.tap(find.text('Annuler'));
+      await tester.pumpAndSettle();
+      expect(find.text('Taxi 60 DH'), findsOneWidget);
+
+      await tapDeleteFor('Taxi 60 DH');
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Taxi 60 DH'), findsNothing);
+      expect(
+        find.textContaining('Délai de déclaration : 60 jours'),
+        findsOneWidget,
+      );
+      expect(state.mine.any((expense) => expense.id == saved.id), isTrue);
+
+      await tapDeleteFor('Quel est le délai de déclaration ?');
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(illustration), findsOneWidget);
+      expect(state.chat.threads, isEmpty);
     },
   );
 }

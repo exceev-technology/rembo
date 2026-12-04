@@ -8,7 +8,23 @@ export type Lang = "fr" | "ar";
 /** One reply: the text, and how it is said aloud. */
 export type Say = { text: string; spoken: string };
 
-export const langOf = (text: string): Lang => /[؀-ۿ]/.test(text) ? "ar" : "fr";
+export const langOf = (text: string): Lang =>
+  /\p{Script=Arabic}/u.test(text) ? "ar" : "fr";
+
+/** Local rendering hint when there is no explicit model language. */
+export function messageLang(text: string, fallback: Lang = "fr"): Lang {
+  if (
+    langOf(text) === "ar" ||
+    /\b(?:chrit|kh(?:e|l)ll?est|ch7al|chhal|bghit|3afak|lbare[7h]|wakha|sme7|wach)\b/iu
+      .test(text)
+  ) {
+    return "ar";
+  }
+  return text.trim().includes(" ") ||
+      /^(?:oui|non|bonjour|salut|merci)[.!]?$/iu.test(text.trim())
+    ? "fr"
+    : fallback;
+}
 
 export const same = (text: string): Say => ({ text, spoken: text });
 
@@ -31,8 +47,9 @@ const CATEGORY_AR: Record<string, string> = {
   Fournitures: "اللوازم",
   Autre: "أخرى",
 };
+export const categoryArabic = (c: string) => CATEGORY_AR[c] ?? c;
 const category = (c: string, lang: Lang) =>
-  lang === "ar" ? CATEGORY_AR[c] ?? c : c;
+  lang === "ar" ? categoryArabic(c) : c;
 
 /** The first thing still missing before the expense can be confirmed. */
 export type Missing = "amount" | "supplier" | "category" | null;
@@ -48,18 +65,23 @@ export const missing = (d: Draft): Missing =>
 const ASK: Record<Lang, Record<"amount" | "supplier" | "category", string>> = {
   fr: {
     amount: "Combien avez-vous payé, en dirhams ?",
-    supplier: "C’était pour quoi, ou chez qui ?",
+    supplier: "Quel fournisseur ou prestataire avez-vous payé ?",
     category:
       "C’est du transport, un repas, un hébergement, des fournitures ou autre chose ?",
   },
   ar: {
     amount: "كم دفعت بالدرهم؟",
-    supplier: "ما هو هذا المصروف، أو عند من دفعت؟",
+    supplier: "ما اسم المتجر أو مقدم الخدمة الذي دفعت له؟",
     category: "هل هو نقل، أكل، إقامة، لوازم، أو شيء آخر؟",
   },
 };
 
-function summaryRows(d: Draft, lang: Lang, spoken = false): string[] {
+function summaryRows(
+  d: Draft,
+  lang: Lang,
+  spoken = false,
+  channel: "whatsapp" | "app" = "whatsapp",
+): string[] {
   const labels = lang === "ar"
     ? ["المورد", "المبلغ", "الفئة", "المشروع أو العميل", "السبب"]
     : ["Fournisseur", "Montant", "Catégorie", "Projet ou client", "Motif"];
@@ -69,7 +91,8 @@ function summaryRows(d: Draft, lang: Lang, spoken = false): string[] {
     ? spoken ? spokenAmount(d.amountCents, lang) : mad(d.amountCents)
     : fill;
   const values = [
-    d.supplier || fill,
+    d.supplier ||
+    (channel === "app" ? fill : lang === "ar" ? unset : "Non spécifié"),
     amount,
     d.category ? category(d.category, lang) : fill,
     d.project || unset,
@@ -79,8 +102,11 @@ function summaryRows(d: Draft, lang: Lang, spoken = false): string[] {
   return values.map((value, i) => `${labels[i]}${separator}${value}`);
 }
 
-export const summary = (d: Draft, lang: Lang) =>
-  summaryRows(d, lang).map((row) => `• ${row}`).join("\n");
+export const summary = (
+  d: Draft,
+  lang: Lang,
+  channel: "whatsapp" | "app" = "whatsapp",
+) => summaryRows(d, lang, false, channel).map((row) => `• ${row}`).join("\n");
 
 const lines = (...parts: string[]) => parts.filter(Boolean).join("\n");
 
@@ -93,7 +119,7 @@ export function nextStep(
   channel: "whatsapp" | "app" = "whatsapp",
 ): Say {
   const what = missing(d);
-  const said = summaryRows(d, lang, true).join(". ");
+  const said = summaryRows(d, lang, true, channel).join(". ");
   const question = what
     ? clarification?.field === what && langOf(clarification.text) === lang
       ? clarification.text
@@ -111,7 +137,7 @@ export function nextStep(
       : "Vous pouvez aussi compléter le brouillon depuis l’accueil de REMBO."
     : "";
   return {
-    text: lines(before, summary(d, lang), question, inApp),
+    text: lines(before, summary(d, lang, channel), question, inApp),
     spoken: lines(before, `${said}.`, question, inApp),
   };
 }

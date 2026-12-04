@@ -19,6 +19,14 @@ void main() {
         reply: 'Combien ?',
         draft: {'supplier': 'Taxi'},
       );
+      for (var i = 0; i < 8; i++) {
+        first.append(
+          taxi,
+          message: 'Contexte $i',
+          reply: 'Réponse $i',
+          draft: {'supplier': 'Taxi'},
+        );
+      }
       first.start();
       final meal = first.active!;
       first.append(
@@ -38,11 +46,56 @@ void main() {
       await restored.open('account-a', persist: true);
       expect(restored.active?.id, taxi.id);
       expect(restored.active?.draft?['supplier'], 'Taxi');
+      expect(restored.active?.turns, hasLength(18));
+      expect(restored.active?.turns.first['body'], 'Taxi');
+      expect(restored.active?.turns.last['body'], 'Réponse 7');
       restored.select(
         restored.threads.firstWhere((thread) => thread.id == meal.id),
       );
       expect(restored.active?.turns.first['body'], 'Repas');
       expect(restored.active?.draft?['supplier'], 'Repas');
+    },
+  );
+
+  test(
+    'deleting a thread survives reopening and ignores a late reply',
+    () async {
+      final file = MemoryStore();
+      final history = ChatHistory(store: (_) async => file);
+      addTearDown(history.dispose);
+      await history.open('account', persist: true);
+      final taxi = history.active!;
+      history.append(taxi, message: 'Taxi', reply: 'Combien ?', draft: null);
+      history.start();
+      final meal = history.active!;
+      history.append(
+        meal,
+        message: 'Repas',
+        reply: 'Quel client ?',
+        draft: null,
+      );
+      history.begin(meal);
+      history.remove(meal);
+      history.append(
+        meal,
+        message: 'Atlas',
+        reply: 'Réponse tardive',
+        draft: null,
+      );
+      history.end(meal);
+      expect(history.active, same(taxi));
+      expect(history.threads, [taxi]);
+
+      await history.open('other-account', persist: false);
+      await history.open('account', persist: true);
+      expect(history.threads.map((thread) => thread.id), [taxi.id]);
+      history.remove(history.active!);
+      expect(history.active?.turns, isEmpty);
+      expect(history.threads, isEmpty);
+      await history.open('other-account', persist: false);
+      await history.open('account', persist: true);
+      expect(history.active?.turns, isEmpty);
+      expect(history.threads, isEmpty);
     },
   );
 }

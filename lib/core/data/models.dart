@@ -213,6 +213,16 @@ class Expense {
         name != transcript?.trim()) {
       return name;
     }
+    final purpose = reason.trim().replaceFirst(
+      RegExp(r'(?:^| )\(\d{2}/\d{2}/\d{4}\)$'),
+      '',
+    );
+    if (purpose.isNotEmpty &&
+        purpose.length <= 80 &&
+        purpose != transcript?.trim() &&
+        !purpose.contains('\n')) {
+      return purpose;
+    }
     return category.isNotEmpty ? tr(category) : tr('Dépense sans titre');
   }
 

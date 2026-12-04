@@ -52,6 +52,7 @@ import {
   readPicture,
   transcribeAudio,
 } from "../_shared/engines.ts";
+import { moroccoDay, relativeExpenseDay } from "../_shared/morocco_calendar.ts";
 import { say, speechEngine, toVoiceNote } from "../_shared/speech.ts";
 import {
   applyUpdate,
@@ -60,6 +61,8 @@ import {
   type Draft,
   followUpByRules,
   MAX_MESSAGE_LENGTH,
+  type SourceLanguage,
+  supplierName,
   type Turn,
   understand,
   type Understanding,
@@ -70,6 +73,7 @@ import {
   isYes,
   type Lang,
   langOf,
+  messageLang,
   missing,
   nextStep,
   phrase,
@@ -176,11 +180,20 @@ export function parseMessage(text: string): Parsed {
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 const linkCode = (t: string) => /^\s*lier\s+(\d{6})\s*$/i.exec(t)?.[1] ?? null;
-/** Today in Morocco, as YYYY-MM-DD. */
-const today = () =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Casablanca" }).format(
-    new Date(),
-  );
+function explicitSupplier(message: string) {
+  const named = message.match(
+    /(?:\bchez\s+|(?:^|\s)(?:عند|لدى)\s+)([^,.!?؛،]+?)(?=\s+(?:pour|hier|avant-hier|aujourd’hui|بـ)\s|\s+\d|[,!?؛،.]|$)/iu,
+  )?.[1];
+  return supplierName(named) ?? "";
+}
+
+const dateSuffix = /(?:^| )\(\d{2}\/\d{2}\/\d{4}\)$/;
+
+function reasonWithDate(reason: string, date: string) {
+  const label = date.split("-").reverse().join("/");
+  const plain = reason.replace(dateSuffix, "").trim();
+  return [plain, `(${label})`].filter(Boolean).join(" ");
+}
 
 // --- WhatsApp Cloud API -----------------------------------------------------
 
@@ -486,7 +499,9 @@ async function answerTo(t: Talk, s: Say, expenseId: string | null = null) {
 async function lastDraft(owner: Owner): Promise<Draft | null> {
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   const { data, error } = await db().from("expenses")
-    .select("id, supplier_name, amount_cents, category, project, reason")
+    .select(
+      "id, supplier_name, amount_cents, category, project, reason, expense_date",
+    )
     .eq("employee_id", owner.profile_id).eq("source", "whatsapp")
     .eq("status", "draft").gte("created_at", since)
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
@@ -498,7 +513,10 @@ async function lastDraft(owner: Owner): Promise<Draft | null> {
       amountCents: data.amount_cents ?? 0,
       category: data.category ?? "",
       project: data.project ?? "",
-      reason: data.reason ?? "",
+      reason: data.expense_date && dateSuffix.test(data.reason ?? "")
+        ? reasonWithDate(data.reason, data.expense_date)
+        : data.reason ?? "",
+      expenseDate: data.expense_date ?? undefined,
     }
     : null;
 }
@@ -512,7 +530,7 @@ async function createDraft(
     company_id: owner.company_id,
     employee_id: owner.profile_id,
     supplier_name: p.supplier,
-    expense_date: today(),
+    expense_date: moroccoDay(),
     amount_cents: p.amountCents,
     category: p.category,
     project: p.project,
@@ -564,6 +582,12 @@ export async function handle(message: any) {
 
 // deno-lint-ignore no-explicit-any
 async function answer(message: any) {
+  const now = new Date();
+  const stamp =
+    typeof message.timestamp === "string" && /^\d{10}$/.test(message.timestamp)
+      ? new Date(Number(message.timestamp) * 1_000)
+      : now;
+  const reference = stamp > now ? now : stamp;
   const from = `+${message.from}`;
   // A number not linked yet may send its code: checked before the owner.
   const code = message.type === "text"
@@ -594,9 +618,9 @@ async function answer(message: any) {
 
   if (message.type === "text") {
     const text = String(message.text?.body ?? "");
-    talk.lang = langOf(text);
+    talk.lang = messageLang(text, talk.lang);
     await remember(owner, "person", text);
-    return converse(talk, turns, text);
+    return converse(talk, turns, text, reference);
   }
   if (message.type !== "audio" && message.type !== "image") {
     return answerTo(talk, phrase("kinds", talk.lang));
@@ -629,7 +653,10 @@ async function answer(message: any) {
   }
   talk.lang = heard.language === "darija" ? "ar" : heard.language;
   await remember(owner, "person", `(note vocale) ${heard.text}`);
-  await converse(talk, turns, heard.text, media);
+  await converse(talk, turns, heard.text, reference, {
+    media,
+    language: heard.language,
+  });
 }
 
 type Media = { bytes: Uint8Array<ArrayBuffer>; type: string };
@@ -681,7 +708,8 @@ async function converse(
   t: Talk,
   turns: Turn[],
   text: string,
-  recording?: Media,
+  reference: Date,
+  recording?: { media: Media; language: SourceLanguage },
 ) {
   if (text.length > MAX_MESSAGE_LENGTH) {
     return answerTo(t, phrase("tooLong", t.lang));
@@ -695,6 +723,17 @@ async function converse(
     return answerTo(t, phrase("nothingPending", t.lang));
   }
   const read = parseMessage(text);
+  read.supplier = explicitSupplier(text);
+  // Dates, item counts and amounts in other currencies must not become a
+  // guessed amount in the no-model WhatsApp path.
+  const explicitMad = text.match(new RegExp(`${NUMBER}\\s*${CURRENCY}`, "iu"));
+  const foreign = !explicitMad &&
+    /\d\s*(?:€|EUR\b|euros?\b|USD\b|dollars?\b|GBP\b|FCFA\b)|[$€]\s*\d/iu.test(
+      text,
+    );
+  read.amountCents = finalAmountCorrection(text) ??
+    (explicitMad ? amountOf(explicitMad) : 0);
+  const relativeDate = relativeExpenseDay(text, reference);
   const agent = engine("RECEIPT");
   const language = t.lang === "ar"
     ? "Modern Standard Arabic (الفصحى)"
@@ -711,7 +750,11 @@ async function converse(
       },
     }
     : agent
-    ? await understand(agent, turns, draft, text, language)
+    ? await understand(agent, turns, draft, text, language, {
+      channel: "whatsapp",
+      reference,
+      sourceLanguage: recording?.language,
+    })
     : null) ??
     followUpByRules(text, draft, read) ??
     // Without an engine, what names no amount, category nor client is
@@ -720,19 +763,41 @@ async function converse(
       ? { intent: "new", fields: null }
       : { intent: "other", reply: null });
 
+  if (understood.language) t.lang = understood.language === "fr" ? "fr" : "ar";
+
   if (understood.intent === "nothingPending") {
     return answerTo(t, phrase("nothingPending", t.lang));
   }
   if (understood.intent === "update" && draft) {
     const finalAmount = finalAmountCorrection(text);
-    const updated = applyUpdate(
-      draft,
-      finalAmount === null
-        ? understood.fields
-        : { ...understood.fields, amountCents: finalAmount },
-    );
+    const date = relativeDate ?? understood.fields.expenseDate;
+    const updated = applyUpdate(draft, {
+      ...understood.fields,
+      ...(foreign
+        ? { amountCents: null }
+        : finalAmount === null
+        ? {}
+        : { amountCents: finalAmount }),
+      ...(date ? { expenseDate: date } : {}),
+    });
+    const shownDate = date ??
+      (dateSuffix.test(draft.reason) ? draft.expenseDate : undefined);
+    if (shownDate) {
+      const reason =
+        date && date !== draft.expenseDate && !understood.fields.reason
+          ? updated.reason.replace(
+            /\b(?:avant[- ]hier|hier|aujourd['’]hui|il y a (?:\d{1,4}|un|deux) jours?)\b|أمس|البارح|اليوم|منذ يومين|منذ [٠-٩\d]{1,4} أيام/giu,
+            "",
+          ).replace(/ {2,}/g, " ")
+          : updated.reason;
+      updated.reason = reasonWithDate(
+        reason.trim() || updated.supplier,
+        shownDate,
+      );
+    }
     const { data, error } = await db().from("expenses").update({
       supplier_name: updated.supplier,
+      ...(date ? { expense_date: date } : {}),
       amount_cents: updated.amountCents,
       category: updated.category,
       project: updated.project,
@@ -773,22 +838,26 @@ async function converse(
 
   // What the engine left out was not said: the rules do not guess it.
   const f = understood.fields;
-  const fallbackTitle = recording ? knownPurchase(text) : read.supplier;
+  const date = relativeDate ?? f?.expenseDate;
   const parsed: Parsed = f
     ? {
       supplier: f.supplier ?? "",
-      amountCents: finalAmountCorrection(text) ?? f.amountCents ?? 0,
+      amountCents: foreign
+        ? 0
+        : finalAmountCorrection(text) ?? f.amountCents ?? 0,
       category: f.category ?? "",
       project: f.project ?? "",
       reason: f.reason && f.reason !== text.trim().slice(0, 200)
         ? f.reason
         : f.supplier ?? "",
     }
-    : { ...read, supplier: fallbackTitle, reason: fallbackTitle };
+    : { ...read, reason: knownPurchase(text) || read.supplier };
+  if (date) parsed.reason = reasonWithDate(parsed.reason, date);
   const id = await createDraft(t.owner, parsed, {
     transcript: text.slice(0, 500),
+    ...(date ? { expense_date: date } : {}),
   });
-  if (recording && !await keepFile(t, id, recording, true)) return;
+  if (recording && !await keepFile(t, id, recording.media, true)) return;
   const words = understood.intent === "new" ? understood.reply : undefined;
   const before = words && langOf(words) === t.lang
     ? words

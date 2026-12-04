@@ -52,7 +52,7 @@ void main() {
       for (var i = 0; i < 8; i++) {
         state.chat.append(
           state.chat.active!,
-          message: i == 0 ? 'Ce taxi est pour Atlas' : 'Message de contexte',
+          message: i == 0 ? 'Ce taxi est pour Atlas' : 'Message de contexte $i',
           reply: 'Contexte conservé',
           draft: null,
         );
@@ -78,11 +78,14 @@ void main() {
         find.byKey(const ValueKey('chat-reply-list-row')),
         findsNWidgets(2),
       );
-      expect(backend.lastRequest?['history'], hasLength(16));
-      expect(
-        backend.lastRequest?['history'].toString(),
-        contains('Ce taxi est pour Atlas'),
-      );
+      final sentHistory = backend.lastRequest?['history'] as List;
+      expect(sentHistory, hasLength(8));
+      expect(sentHistory.first['body'], 'Message de contexte 4');
+      expect(sentHistory.last['body'], 'Contexte conservé');
+      expect(sentHistory.toString(), isNot(contains('Ce taxi est pour Atlas')));
+      final fullHistory = state.chat.active!.turns;
+      expect(fullHistory, hasLength(18));
+      expect(fullHistory.first['body'], 'Ce taxi est pour Atlas');
       expect(find.text('REMBO'), findsOneWidget);
       expect(find.text('Écouter la réponse'), findsOneWidget);
       const channel = MethodChannel('rembo/chat_audio');
@@ -104,6 +107,9 @@ void main() {
         findsOneWidget,
       );
       expect(backend.lastRequest?['history'], isNotEmpty);
+      tester.widget<ListView>(find.byType(ListView)).controller!.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(find.text('Ce taxi est pour Atlas'), findsOneWidget);
 
       await tester.tap(find.text('Vérifier la dépense'));
       await tester.pumpAndSettle();

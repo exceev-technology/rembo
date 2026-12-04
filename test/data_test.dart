@@ -398,20 +398,28 @@ void main() {
 
   test('a WhatsApp draft uses a short title even with a legacy transcript', () {
     const dictated = 'Le supplément pour 10 dirhams, mais plutôt 30 dirhams.';
-    Expense draft(String supplier, String category) => Expense(
+    Expense draft(
+      String supplier,
+      String category, {
+      String reason = dictated,
+    }) => Expense(
       id: 'voice-draft',
       employeeId: 'u',
       employeeName: '',
       supplier: supplier,
       category: category,
       source: ExpenseSource.whatsapp,
-      reason: dictated,
+      reason: reason,
       transcript: dictated,
       createdAt: _now,
     );
     expect(draft('Le supplément pour', '').title, 'Dépense sans titre');
     expect(draft('', 'Transport').title, 'Transport');
     expect(draft('Taxi Atlas', 'Transport').title, 'Taxi Atlas');
+    expect(
+      draft('', 'Autre', reason: 'Supplément bagage (02/12/2026)').title,
+      'Supplément bagage',
+    );
   });
 
   test('a WhatsApp draft is only submitted by its author', () async {

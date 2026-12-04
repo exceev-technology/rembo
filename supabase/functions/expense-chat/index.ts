@@ -6,6 +6,8 @@ import {
   patiently,
   transcribeAudio,
 } from "../_shared/engines.ts";
+import { INAPP_CHAT_HISTORY_LIMIT } from "../_shared/gemini_prompts.ts";
+import { moroccoDay } from "../_shared/morocco_calendar.ts";
 import { say, speechEngine, toWav } from "../_shared/speech.ts";
 import {
   applyUpdate,
@@ -13,21 +15,32 @@ import {
   CATEGORY_NAMES,
   type Draft,
   MAX_MESSAGE_LENGTH,
+  type SessionContext,
+  type SummaryPeriod,
   type Turn,
   understand,
 } from "../whatsapp-webhook/conversation.ts";
 import {
+  categoryArabic,
   type Lang,
-  langOf,
+  mad,
+  messageLang,
   nextStep,
   phrase,
   same,
+  spokenAmount,
 } from "../whatsapp-webhook/phrases.ts";
 
 const env = (name: string) => Deno.env.get(name) ?? "";
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 const MAX_HISTORY_LENGTH = 96_000;
+const NAVIGATION: Record<SessionContext["role"], readonly string[]> = {
+  employee: ["Accueil → Nouvelle dépense", "Dépenses", "Activité", "Profil"],
+  manager: ["Accueil", "Exceptions", "Activité", "Profil"],
+  accountant: ["Synthèse", "Exports", "Activité", "Profil"],
+};
+
 const AUDIO_TYPES = new Set([
   "audio/ogg",
   "audio/mpeg",
@@ -72,8 +85,14 @@ export async function handle(request: Request): Promise<Response> {
   });
   const { data: { user } } = await asUser.auth.getUser();
   if (!user) return json({ error: "unauthenticated" }, 401);
-  const { data: role, error: roleError } = await asUser.rpc("my_role");
-  if (roleError || !role) return json({ error: "forbidden" }, 403);
+  const { data: role, error: roleError } = await asUser.rpc("my_role")
+    .overrideTypes<unknown, { merge: false }>();
+  if (
+    roleError ||
+    (role !== "employee" && role !== "manager" && role !== "accountant")
+  ) {
+    return json({ error: "forbidden" }, 403);
+  }
 
   let body: Record<string, unknown>;
   try {
@@ -97,7 +116,7 @@ export async function handle(request: Request): Promise<Response> {
           typeof body === "string" && body.trim()
         ? [{ author, body }]
         : [];
-    })
+    }).slice(-INAPP_CHAT_HISTORY_LIMIT)
     : [];
   if (JSON.stringify(history).length > MAX_HISTORY_LENGTH) {
     return json({ error: "history_too_long" }, 413);
@@ -116,7 +135,8 @@ export async function handle(request: Request): Promise<Response> {
   let bytes: Uint8Array<ArrayBuffer> | undefined;
   const mime = small(body.mime, 30);
   let message = small(body.message, MAX_MESSAGE_LENGTH + 1);
-  let lang: Lang = body.language === "ar" ? "ar" : "fr";
+  const preferredLanguage: Lang = body.language === "ar" ? "ar" : "fr";
+  let lang = preferredLanguage;
   if (hasAudio) {
     if (!listener) {
       return json({ error: "audio_not_configured" }, 503);
@@ -172,8 +192,8 @@ export async function handle(request: Request): Promise<Response> {
     } catch {
       return json({ error: "transcription" }, 502);
     }
-  } else if (langOf(message) === "ar") {
-    lang = "ar";
+  } else {
+    lang = messageLang(message, preferredLanguage);
   }
   if (!message) return json({ error: "unheard" }, 422);
   if (message.length > MAX_MESSAGE_LENGTH) return json({ error: "size" }, 413);
@@ -185,7 +205,14 @@ export async function handle(request: Request): Promise<Response> {
     draft,
     message,
     lang === "ar" ? "Modern Standard Arabic" : "French",
-    true,
+    {
+      channel: "app",
+      session: {
+        role,
+        navigation: NAVIGATION[role],
+        preferred_language: preferredLanguage,
+      },
+    },
   );
   if (!result) return json({ error: "assistant_unavailable" }, 503);
 
@@ -214,6 +241,52 @@ export async function handle(request: Request): Promise<Response> {
   };
 
   if (result.intent === "other") {
+    if (result.lookup?.kind === "summary") {
+      const { period, query: category } = result.lookup;
+      const { from, through } = summaryDates(period, moroccoDay());
+      let count = 0;
+      let totalCents = 0;
+      let after: string | undefined;
+      const pageSize = 500;
+      // The caller's JWT applies RLS. Keep the scope to their own submitted
+      // expenses even when their role can see coworkers' rows.
+      while (true) {
+        let query = asUser.from("expenses").select("id, amount_cents")
+          .eq("employee_id", user.id).neq("status", "draft")
+          .gte("expense_date", from).lte("expense_date", through)
+          .order("id").limit(pageSize);
+        if (category) query = query.eq("category", category);
+        if (after) query = query.gt("id", after);
+        const { data, error } = await query;
+        if (error) return json({ error: "server" }, 500);
+        count += data.length;
+        totalCents += data.reduce(
+          (sum, expense) => sum + expense.amount_cents,
+          0,
+        );
+        if (data.length < pageSize) break;
+        after = data.at(-1)!.id;
+      }
+      const scope = category
+        ? ` · ${lang === "ar" ? categoryArabic(category) : category}`
+        : "";
+      const title = lang === "ar"
+        ? `المصاريف المصرّح بها (${from} إلى ${through})${scope}`
+        : `Dépenses déclarées du ${from} au ${through}${scope}`;
+      const answer = lang === "ar"
+        ? `**${title}**\n\n• العدد: ${count}\n• المجموع: ${mad(totalCents)}`
+        : `**${title}**\n\n• Nombre de dépenses : ${count}\n• Total : ${
+          mad(totalCents)
+        }`;
+      const spoken = lang === "ar"
+        ? `عدد المصاريف المصرّح بها خلال الفترة هو ${count}، بإجمالي ${
+          spokenAmount(totalCents, lang)
+        }.`
+        : `Sur la période, ${count} dépenses déclarées, pour un total de ${
+          spokenAmount(totalCents, lang)
+        }.`;
+      return respond({ text: answer, spoken }, draft);
+    }
     if (result.lookup) {
       return json({
         message,
@@ -223,7 +296,12 @@ export async function handle(request: Request): Promise<Response> {
       });
     }
     return respond(
-      result.reply ? same(result.reply) : phrase("other", lang),
+      same(
+        result.reply ??
+          (lang === "ar"
+            ? "هل يمكنك توضيح ما الذي تريد معرفته أو إنجازه في ريمبو؟"
+            : "Pouvez-vous préciser ce que vous souhaitez savoir ou faire dans REMBO ?"),
+      ),
       draft,
     );
   }
@@ -251,6 +329,22 @@ export async function handle(request: Request): Promise<Response> {
     nextStep(draft, lang, result.reply ?? "", result.clarification, "app"),
     draft,
   );
+}
+
+export function summaryDates(period: SummaryPeriod, today: string) {
+  const date = new Date(today + "T00:00:00.000Z");
+  let through = today;
+  if (period === "last_7_days") {
+    date.setUTCDate(date.getUTCDate() - 6);
+  } else {
+    date.setUTCDate(1);
+    if (period === "last_month") {
+      date.setUTCDate(0);
+      through = date.toISOString().slice(0, 10);
+      date.setUTCDate(1);
+    }
+  }
+  return { from: date.toISOString().slice(0, 10), through };
 }
 
 if (import.meta.main) Deno.serve(handle);

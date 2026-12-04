@@ -33,6 +33,8 @@ class World {
   uploaded: Uint8Array[] = [];
   stored: string[] = [];
   prompts: string[] = [];
+  systems: string[] = [];
+  temperatures: number[] = [];
   heard: Row | null = null;
   agent: Row | null = null;
   quota = true;
@@ -53,6 +55,8 @@ class World {
       const body = await request.json();
       if (url.pathname.endsWith("/chat/completions")) {
         this.prompts.push(body.messages[1].content);
+        this.systems.push(body.messages[0].content);
+        this.temperatures.push(body.temperature);
         return this.agent
           ? json({
             choices: [{ message: { content: JSON.stringify(this.agent) } }],
@@ -190,7 +194,7 @@ const it = (name: string, run: () => Promise<void> | void) =>
 
 const TAXI = {
   intent: "new",
-  supplier: "Taxi",
+  supplier: "Taxi Atlas",
   amount_mad: 50,
   category: "Transport",
 };
@@ -198,15 +202,19 @@ const TAXI = {
 it("a voice note gets a short title and a voice reply", async () => {
   const w = new World();
   const sentence =
-    "J’ai pris un taxi ce matin pour aller voir le client et j’ai payé 50 MAD";
+    "J’ai pris un taxi chez Taxi Atlas pour aller voir le client et j’ai payé 50 MAD";
   await w.speak(sentence, "fr", TAXI);
-  assertEquals(w.expenses[0].supplier_name, "Taxi");
+  assertEquals(w.expenses[0].supplier_name, "Taxi Atlas");
   assertEquals(w.expenses[0].amount_cents, 5000);
   assertEquals(w.expenses[0].transcript, sentence);
   assertEquals(w.expenses[0].voice_path, "omar/e1-voice");
-  assertStringIncludes(w.last, "• Fournisseur : Taxi\n• Montant : 50,00 MAD");
+  assertStringIncludes(
+    w.last,
+    "• Fournisseur : Taxi Atlas\n• Montant : 50,00 MAD",
+  );
   assertStringIncludes(w.last, "• Catégorie : Transport");
   assertStringIncludes(w.said[0], "50 dirhams");
+  assertEquals(w.temperatures, [0.1]);
   assertEquals(w.notes, [{ id: "up-1", voice: true }]);
   assertEquals(w.texts, []);
   assertEquals(new TextDecoder().decode(w.uploaded[0].slice(0, 4)), "OggS");
@@ -247,7 +255,7 @@ it("a French vocal with a mislabeled language and a corrected amount stays Frenc
   assertEquals(w.texts, []);
 });
 
-it("uses the purchase as a concise title when the transcript identifies it", async () => {
+it("uses the purchase as the reason and leaves the unknown supplier empty", async () => {
   const w = new World();
   const message = "J’ai payé 30 dirhams de supplément parce que mon bagage " +
     "dépassait le poids autorisé.";
@@ -255,13 +263,15 @@ it("uses the purchase as a concise title when the transcript identifies it", asy
     intent: "new",
     amount_mad: 30,
     supplier: "Supplément bagage",
+    reason: "Supplément bagage",
   });
-  assertEquals(w.expenses[0].supplier_name, "Supplément bagage");
+  assertEquals(w.expenses[0].supplier_name, "");
+  assertEquals(w.expenses[0].reason, "Supplément bagage");
   assertEquals(w.expenses[0].transcript, message);
   assertStringIncludes(w.said[0], "Supplément bagage");
 });
 
-it("asks what a vague vocal was for and titles the same draft on reply", async () => {
+it("keeps the supplier and the purpose separate when a vocal is clarified", async () => {
   const w = new World();
   await w.speak("J’ai payé un supplément de 30 dirhams", "fr", {
     intent: "new",
@@ -278,10 +288,12 @@ it("asks what a vague vocal was for and titles the same draft on reply", async (
   await w.type("Pour le bagage", {
     intent: "update",
     supplier: "Supplément bagage",
+    reason: "Supplément bagage",
   });
   assertStringIncludes(w.prompts[1], "J’ai payé un supplément");
   assertEquals(w.expenses.length, 1);
-  assertEquals(w.expenses[0].supplier_name, "Supplément bagage");
+  assertEquals(w.expenses[0].supplier_name, "");
+  assertEquals(w.expenses[0].reason, "Supplément bagage");
   assertEquals(w.expenses[0].amount_cents, 3000);
 });
 
@@ -292,9 +304,12 @@ it("keeps the server question when the model asks for the wrong field", async ()
     amount_mad: 30,
     clarification: { field: "amount", text: "Combien avez-vous payé ?" },
   });
-  assertStringIncludes(w.said[0], "C’était pour quoi");
+  assertStringIncludes(
+    w.said[0],
+    "Quel fournisseur ou prestataire avez-vous payé ?",
+  );
   assert(!w.said[0].includes("Combien"));
-  assertStringIncludes(w.last, "• Fournisseur : À compléter");
+  assertStringIncludes(w.last, "• Fournisseur : Non spécifié");
   assertStringIncludes(w.last, "• Catégorie : À compléter");
   assertStringIncludes(w.last, "depuis l’accueil de REMBO");
 });
@@ -320,7 +335,7 @@ it("a spoken correction changes the draft, then a spoken yes sends it", async ()
   });
   assertEquals(w.expenses.length, 1);
   assertEquals(w.expenses[0].amount_cents, 6000);
-  assertEquals(w.expenses[0].supplier_name, "Taxi");
+  assertEquals(w.expenses[0].supplier_name, "Taxi Atlas");
   assertEquals(w.prompts.length, 1);
   assertStringIncludes(w.said[1], "60 dirhams");
   await w.speak("Oui.", "fr");
@@ -380,10 +395,19 @@ it("what is missing is asked, one question at a time", async () => {
     intent: "new",
     amount_mad: 50,
   });
-  assertStringIncludes(w.last, "C’était pour quoi");
-  await w.speak("Un taxi", "fr", { intent: "update", supplier: "Taxi" });
+  assertStringIncludes(
+    w.last,
+    "Quel fournisseur ou prestataire avez-vous payé ?",
+  );
+  await w.speak("Taxi Atlas", "fr", {
+    intent: "update",
+    supplier: "Taxi Atlas",
+  });
   assertStringIncludes(w.prompts[1], "• Montant : 50,00 MAD");
-  assertStringIncludes(w.prompts[1], "C’était pour quoi");
+  assertStringIncludes(
+    w.prompts[1],
+    "Quel fournisseur ou prestataire avez-vous payé ?",
+  );
   assertStringIncludes(w.last, "C’est du transport");
   await w.speak("Transport", "fr", { intent: "update", category: "transport" });
   assertStringIncludes(w.last, "oui");
@@ -438,9 +462,9 @@ it("a change of subject is followed", async () => {
   assertEquals(w.expenses.length, 1);
   assertEquals(w.expenses[0].project, "Client Atlas");
   assertEquals(w.expenses[0].amount_cents, 5000);
-  await w.speak("Déjeuner 120 MAD", "fr", {
+  await w.speak("Déjeuner chez Marjane, 120 MAD", "fr", {
     intent: "new",
-    supplier: "Déjeuner",
+    supplier: "Marjane",
     amount_mad: 120,
     category: "Repas",
   });
@@ -480,7 +504,8 @@ it("without voice, the text is still sent; a typed message stays typed", async (
 it("an engine down: the rules follow, the person is told", async () => {
   const w = new World();
   await w.speak("J’ai pris un grand taxi vers Rabat hier 50 MAD", "fr");
-  assertEquals(w.expenses[0].supplier_name, "Taxi");
+  assertEquals(w.expenses[0].supplier_name, "");
+  assertStringIncludes(w.last, "• Fournisseur : Non spécifié");
   const deaf = new World();
   await deaf.run({ type: "audio", audio: { id: "m1" } });
   assertEquals(deaf.expenses, []);
@@ -531,4 +556,112 @@ it("the engine's own words never state a figure or an action", () => {
   assertEquals(safeReply("Vous avez payé 50 dirhams."), null);
   assertEquals(safeReply("Votre dépense est validée."), null);
   assertEquals(safeReply("تم تسجيل المصروف"), null);
+});
+
+it("French WhatsApp summary keeps the exact layout, saves yesterday and confirms", async () => {
+  const w = new World();
+  w.agent = {
+    intent: "new",
+    language: "fr",
+    supplier: "Afriquia",
+    amount_mad: 125.5,
+    category: "Transport",
+    project: "Atlas",
+    reason: "Carburant acheté hier",
+    expense_date: "2026-11-04",
+  };
+  await w.run({
+    type: "text",
+    timestamp: String(Date.parse("2026-11-06T23:30:00Z") / 1000),
+    text: {
+      body:
+        "Hier, j’ai payé 125,50 DHS chez Afriquia pour du carburant pour le projet Atlas.",
+    },
+  });
+  assertStringIncludes(w.systems[0], "Date actuelle : 2026-11-07 (samedi)");
+  assertEquals(w.expenses[0].expense_date, "2026-11-06");
+  assertEquals(
+    w.last,
+    [
+      "• Fournisseur : Afriquia",
+      "• Montant : 125,50 MAD",
+      "• Catégorie : Transport",
+      "• Projet ou client : Atlas",
+      "• Motif : Carburant acheté hier (06/11/2026)",
+      "C’est bien ça ? Répondez « oui » pour confirmer, ou dites ce qu’il faut corriger.",
+    ].join("\n"),
+  );
+  await w.type("Oui");
+  assertEquals(w.expenses[0].status, "needs_review");
+});
+
+it("Arabic WhatsApp summary separates the stamp from its supplier", async () => {
+  const w = new World();
+  w.agent = {
+    intent: "new",
+    language: "ar",
+    supplier: "ألفاب",
+    amount_mad: "٢٠",
+    category: "Autre",
+    reason: "شراء طابع جبائي لملف إداري منذ يومين",
+  };
+  await w.run({
+    type: "text",
+    timestamp: String(Date.parse("2026-11-06T12:00:00Z") / 1000),
+    text: {
+      body: "منذ يومين اشتريت طابعًا جبائيًا من ألفاب بـ ٢٠ درهم لملف إداري.",
+    },
+  });
+  assertEquals(w.expenses[0].expense_date, "2026-11-04");
+  assertEquals(
+    w.last,
+    [
+      "• المورد: ألفاب",
+      "• المبلغ: 20,00 MAD",
+      "• الفئة: أخرى",
+      "• المشروع أو العميل: غير محدد",
+      "• السبب: شراء طابع جبائي لملف إداري منذ يومين (04/11/2026)",
+      "هل هذا صحيح؟ قل «نعم» للتأكيد، أو قل ما يجب تصحيحه.",
+    ].join("\n"),
+  );
+  await w.type("نعم");
+  assertEquals(w.expenses[0].status, "needs_review");
+});
+
+it("Latin-script Darija produces standard Arabic and waits for a supplier", async () => {
+  const w = new World();
+  await w.type(
+    "Lbare7 chrit un timbre pour envoyer un courrier, khllest 10 dh.",
+    {
+      intent: "new",
+      language: "darija",
+      supplier: "شراء طابع",
+      amount_mad: 10,
+      category: "Autre",
+      reason: "شراء طابع بريدي لإرسال رسالة أمس",
+      clarification: {
+        field: "supplier",
+        text: "من أي جهة اشتريت الطابع البريدي؟",
+      },
+    },
+  );
+  assertEquals(w.expenses[0].supplier_name, "");
+  assertStringIncludes(w.last, "• المورد: غير محدد");
+  assertStringIncludes(w.last, "من أي جهة اشتريت الطابع البريدي؟");
+  await w.type("نعم");
+  assertEquals(w.expenses[0].status, "draft");
+  w.agent = {
+    intent: "update",
+    expense_date: "2026-11-03",
+    language: "darija",
+  };
+  await w.run({
+    type: "text",
+    timestamp: String(Date.parse("2026-11-08T12:00:00Z") / 1000),
+    text: { body: "Sme7 li, c’était il y a deux jours." },
+  });
+  assertEquals(w.expenses[0].expense_date, "2026-11-06");
+  assertStringIncludes(w.last, "(06/11/2026)");
+  assert(!w.last.includes("أمس"));
+  assertEquals((w.last.match(/\(\d{2}\/\d{2}\/\d{4}\)/g) ?? []).length, 1);
 });

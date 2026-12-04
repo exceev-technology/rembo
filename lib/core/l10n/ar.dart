@@ -9,6 +9,8 @@ const arabic = <String, String>{
   'Ouvrir le chat REMBO': 'فتح محادثة ريمبو',
   'Fermer le chat': 'إغلاق المحادثة',
   'Historique des conversations': 'سجل المحادثات',
+  'Supprimer la conversation': 'حذف المحادثة',
+  'Supprimer cette conversation ?': 'هل تريد حذف هذه المحادثة؟',
   'Nouvelle conversation': 'محادثة جديدة',
   'Comment puis-je vous aider ?': 'كيف يمكنني مساعدتك؟',
   'Quel est le délai de déclaration ?': 'ما هو أجل التصريح؟',

@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { decodeBase64, encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { transcribeAudio } from "../_shared/engines.ts";
-import { handle, readDraft } from "./index.ts";
+import { handle, readDraft, summaryDates } from "./index.ts";
 
 Deno.test({
   name:
@@ -27,9 +27,11 @@ Deno.test({
     const before = globalThis.fetch;
     const id = "5d8356bf-45d7-4de9-b4ab-2837baf61f01";
     let speechAvailable = true;
+    let summaryPages = 0;
     globalThis.fetch = async (input, init) => {
       const req = new Request(input, init);
-      const path = new URL(req.url).pathname;
+      const url = new URL(req.url);
+      const path = url.pathname;
       const gemini = (part: unknown) =>
         Response.json({ candidates: [{ content: { parts: [part] } }] });
       if (path.endsWith("/user")) {
@@ -43,6 +45,33 @@ Deno.test({
       if (path.endsWith("/take_receipt_reading_logged")) {
         assertEquals((await req.json()).p_profile, "customer");
         return Response.json(1);
+      }
+      if (path.endsWith("/expenses")) {
+        summaryPages++;
+        assertEquals(
+          req.headers.get("authorization"),
+          "Bearer customer-session",
+        );
+        assertEquals(url.searchParams.get("employee_id"), "eq.customer");
+        assertEquals(url.searchParams.get("status"), "neq.draft");
+        assertEquals(url.searchParams.get("category"), "eq.Transport");
+        assertEquals(url.searchParams.get("limit"), "500");
+        assertEquals(
+          url.searchParams.get("expense_date")?.startsWith("gte."),
+          true,
+        );
+        assertEquals(
+          url.searchParams.getAll("expense_date")[1]?.startsWith("lte."),
+          true,
+        );
+        if (summaryPages === 1) {
+          return Response.json(Array.from({ length: 500 }, (_, n) => ({
+            id: String(n).padStart(3, "0"),
+            amount_cents: 2000,
+          })));
+        }
+        assertEquals(url.searchParams.get("id"), "gt.499");
+        return Response.json([{ id: "500", amount_cents: 75 }]);
       }
       const body = await req.json();
       if (path.endsWith("/test-transcribe:generateContent")) {
@@ -60,20 +89,45 @@ Deno.test({
       }
       if (path.endsWith("/chat/completions")) {
         const prompt = body.messages[1].content;
-        assertStringIncludes(prompt, "Taxi pour Atlas");
-        assertStringIncludes(
-          prompt,
-          "Référence conservée à la fin du premier tour",
+        const system = body.messages[0].content;
+        assertEquals(body.temperature, 0.45);
+        assertStringIncludes(system, "huit derniers messages");
+        assertStringIncludes(system, '"role":"employee"');
+        assertStringIncludes(system, '"preferred_language":"fr"');
+        assert(!system.includes("Date actuelle :"));
+        if (prompt.includes("Total du transport ce mois-ci ?")) {
+          return Response.json({
+            choices: [{
+              message: {
+                content: JSON.stringify({
+                  intent: "other",
+                  lookup: "summary",
+                  period: "this_month",
+                  query: "transport",
+                  reply: "Votre total est de 123 MAD.",
+                }),
+              },
+            }],
+          });
+        }
+        assert(!prompt.includes("Taxi pour Atlas"));
+        assert(
+          !prompt.includes("Référence conservée à la fin du premier tour"),
+        );
+        assert(!prompt.includes('"text":"Échange intermédiaire 7"'));
+        const seen = JSON.parse(
+          prompt.split("\n\n")[0].slice("Conversation so far: ".length),
+        );
+        assertEquals(
+          seen.map((turn: { text: string }) => turn.text),
+          Array.from({ length: 8 }, (_, i) => `Échange intermédiaire ${8 + i}`),
         );
         assertStringIncludes(prompt, '"amount_mad":50');
         assertStringIncludes(prompt, "plutôt 60 dirhams");
         return Response.json({
           choices: [{
             message: {
-              content: JSON.stringify({
-                intent: "update",
-                amount_mad: 60,
-              }),
+              content: '```json\n{"intent":"update","amount_mad":60}\n```',
             },
           }],
         });
@@ -140,6 +194,19 @@ Deno.test({
       assertEquals(fallback.status, 200);
       assertStringIncludes(fallbackData.reply, "60,00 MAD");
       assert(!("voice" in fallbackData));
+      const summaryResponse = await handle(
+        new Request("http://supabase.local/functions/v1/expense-chat", {
+          method: "POST",
+          headers: { authorization: "Bearer customer-session" },
+          body: JSON.stringify({ message: "Total du transport ce mois-ci ?" }),
+        }),
+      );
+      assertEquals(summaryResponse.status, 200);
+      const summary = await summaryResponse.json();
+      assertEquals(summaryPages, 2);
+      assertStringIncludes(summary.reply, "• Nombre de dépenses : 501");
+      assertStringIncludes(summary.reply, "• Total : 10000,75 MAD");
+      assert(!summary.reply.includes("123 MAD"));
     } finally {
       globalThis.fetch = before;
       for (const [key, value] of Object.entries(previous)) {
@@ -206,4 +273,19 @@ Deno.test("hosted Whisper receives audio without a forced language", async () =>
   } finally {
     globalThis.fetch = original;
   }
+});
+
+Deno.test("summary periods include only the requested calendar days", () => {
+  assertEquals(summaryDates("this_month", "2026-01-03"), {
+    from: "2026-01-01",
+    through: "2026-01-03",
+  });
+  assertEquals(summaryDates("last_month", "2026-01-03"), {
+    from: "2025-12-01",
+    through: "2025-12-31",
+  });
+  assertEquals(summaryDates("last_7_days", "2026-01-03"), {
+    from: "2025-12-28",
+    through: "2026-01-03",
+  });
 });
