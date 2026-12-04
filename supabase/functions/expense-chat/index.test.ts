@@ -1,9 +1,9 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { decodeBase64, encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { transcribeAudio } from "../_shared/engines.ts";
-import { handle, readDraft, summaryDates } from "./index.ts";
+import { handle, readDraft } from "./index.ts";
 import { moroccoDay } from "../_shared/morocco_calendar.ts";
-import { directExpenseList, namedExpenseFollowUp } from "./expense_details.ts";
+import { summaryDates } from "./expense_details.ts";
 
 Deno.test({
   name:
@@ -98,16 +98,29 @@ Deno.test({
         assertStringIncludes(system, '"preferred_language":"fr"');
         assert(!system.includes("Date actuelle :"));
         if (prompt.includes("Total du transport ce mois-ci ?")) {
+          const grounded = prompt.includes("Résultats des recherches");
+          if (grounded) {
+            assertStringIncludes(prompt, '"count":501');
+            assertStringIncludes(prompt, '"total_cents":1000075');
+            assertStringIncludes(prompt, '"excludes_drafts":true');
+          }
           return Response.json({
             choices: [{
               message: {
-                content: JSON.stringify({
-                  intent: "other",
-                  lookup: "summary",
-                  period: "this_month",
-                  query: "transport",
-                  reply: "Votre total est de 123 MAD.",
-                }),
+                content: JSON.stringify(
+                  grounded
+                    ? {
+                      intent: "other",
+                      reply:
+                        "Pour le transport ce mois-ci, tes **501 dépenses** déclarées totalisent **10 000,75 MAD**.",
+                    }
+                    : {
+                      intent: "other",
+                      lookup: "summary",
+                      period: "this_month",
+                      query: "transport",
+                    },
+                ),
               },
             }],
           });
@@ -129,7 +142,8 @@ Deno.test({
         return Response.json({
           choices: [{
             message: {
-              content: '```json\n{"intent":"update","amount_mad":60}\n```',
+              content:
+                '```json\n{"intent":"update","amount_mad":60,"reply":"Je corrige le brouillon : **60,00 MAD** (60 dirhams)."}\n```',
             },
           }],
         });
@@ -206,9 +220,10 @@ Deno.test({
       assertEquals(summaryResponse.status, 200);
       const summary = await summaryResponse.json();
       assertEquals(summaryPages, 2);
-      assertStringIncludes(summary.reply, "• Nombre de dépenses : 501");
-      assertStringIncludes(summary.reply, "• Total : 10000,75 MAD");
-      assert(!summary.reply.includes("123 MAD"));
+      assertEquals(
+        summary.reply,
+        "Pour le transport ce mois-ci, tes **501 dépenses** déclarées totalisent **10 000,75 MAD**.",
+      );
     } finally {
       globalThis.fetch = before;
       for (const [key, value] of Object.entries(previous)) {
@@ -294,7 +309,7 @@ Deno.test("summary periods include only the requested calendar days", () => {
 
 Deno.test({
   name:
-    "chat answers actual expense details, disambiguates and follows up under the caller's account",
+    "Gemini chooses the data and writes every reply, including clarifications",
   sanitizeOps: false,
   sanitizeResources: false,
   async fn() {
@@ -310,47 +325,27 @@ Deno.test({
     );
     for (const [key, value] of Object.entries(config)) Deno.env.set(key, value);
     const original = globalThis.fetch;
-    let next: Record<string, unknown> = {};
-    let read = 0;
-    let completions = 0;
-    let emptyList = false;
-    let queried: URL | undefined;
-    const expense = {
-      id: "expense-a",
-      supplier_name: "Taxi Bleu",
-      expense_date: "2026-11-12",
-      amount_cents: 8500,
-      vat_cents: 0,
-      currency: "MAD",
-      foreign_amount_cents: null,
-      category: "Transport",
-      project: "Atlas",
-      reason: "Trajet vers le rendez-vous client",
-      status: "rejected",
-      receipt_path: "customer/private-receipt.pdf",
-      flags: [],
-    };
-    const otherExpense = {
-      ...expense,
-      id: "expense-b",
-      expense_date: "2026-11-04",
-      amount_cents: 4500,
-      reason: "Autre déplacement",
-    };
+    type Reply = (prompt: string) => Record<string, unknown>;
+    const turns: Reply[] = [];
+    let reads = 0;
     const milk = {
-      ...expense,
       id: "expense-milk",
       supplier_name: "Marjane",
       expense_date: moroccoDay(),
       amount_cents: 1200,
-      reason: "Lait entier",
+      vat_cents: 0,
+      currency: "MAD",
+      foreign_amount_cents: null,
       category: "Autre",
+      project: "Atlas",
+      reason: "Lait entier",
       status: "draft",
+      receipt_path: "customer/private-receipt.pdf",
+      flags: [],
     };
     globalThis.fetch = async (input, init) => {
       const req = new Request(input, init);
       const url = new URL(req.url);
-      const auth = req.headers.get("authorization");
       const path = url.pathname;
       if (path.endsWith("/user")) {
         return Response.json({ id: "customer", aud: "authenticated" });
@@ -360,40 +355,25 @@ Deno.test({
         return Response.json(1);
       }
       if (path.endsWith("/chat/completions")) {
-        completions++;
-        const body = JSON.stringify(await req.json());
-        assertStringIncludes(body, "detail_field");
-        assertStringIncludes(body, "current_date");
-        assert(!body.includes("private-receipt.pdf"));
+        const body = await req.json();
+        const prompt: string = body.messages[1].content;
+        assert(!prompt.includes("private-receipt.pdf"));
+        const turn = turns.shift();
+        assert(turn, "Unexpected Gemini request");
         return Response.json({
-          choices: [{ message: { content: JSON.stringify(next) } }],
+          choices: [{ message: { content: JSON.stringify(turn(prompt)) } }],
         });
       }
+      assertEquals(req.headers.get("authorization"), "Bearer customer-session");
       if (path.endsWith("/expenses")) {
-        read++;
-        queried = url;
-        assertEquals(auth, "Bearer customer-session");
+        reads++;
         assertEquals(url.searchParams.get("employee_id"), "eq.customer");
-        if (url.searchParams.get("limit") === "13") {
-          assertEquals(url.searchParams.getAll("expense_date"), [
-            `gte.${moroccoDay()}`,
-            `lte.${moroccoDay()}`,
-          ]);
-          return Response.json(emptyList ? [] : [milk]);
-        }
         if (
           url.searchParams.getAll("or").some((filter) =>
-            /\*(?:lait|ait)\*/i.test(filter)
+            filter.includes("Lait")
           )
         ) {
           return Response.json([milk]);
-        }
-
-        if (
-          url.searchParams.get("amount_cents") === "eq.8500" ||
-          url.searchParams.get("expense_date") === "eq.2026-11-12"
-        ) {
-          return Response.json([expense]);
         }
         if (
           url.searchParams.getAll("or").some((filter) =>
@@ -402,14 +382,21 @@ Deno.test({
         ) {
           return Response.json([]);
         }
-        return Response.json([expense, otherExpense]);
+        assertEquals(url.searchParams.getAll("expense_date"), [
+          `gte.${moroccoDay()}`,
+          `lte.${moroccoDay()}`,
+        ]);
+        return Response.json([milk]);
       }
-      if (path.endsWith("/status_events")) {
-        assertEquals(auth, "Bearer customer-session");
-        assertEquals(url.searchParams.get("expense_id"), "eq.expense-a");
-        assertEquals(url.searchParams.get("to_status"), "eq.rejected");
+      if (path.endsWith("/companies")) {
+        return Response.json({ deadline_days: 30, project_required: true });
+      }
+      if (path.endsWith("/policies")) {
+        assertEquals(url.searchParams.get("category"), "eq.Transport");
         return Response.json([{
-          reason: "Le justificatif ne correspond pas au trajet.",
+          category: "Transport",
+          limit_cents: 20000,
+          receipt_required: true,
         }]);
       }
       throw new Error(`Unexpected request: ${path}`);
@@ -424,115 +411,144 @@ Deno.test({
           }),
         );
         assertEquals(response.status, 200);
-        return await response.json();
+        const reply = await response.json();
+        assertEquals(turns.length, 0);
+        assert(!("lookup" in reply));
+        return reply.reply;
       };
 
-      next = {
-        intent: "other",
-        reply: "Consultez vos dépenses pour trouver ces détails.",
-      };
-      const ambiguous = await ask(
-        "Quels sont les détails de ma dépense de Taxi Bleu ?",
+      turns.push(
+        (prompt) => {
+          assertStringIncludes(
+            prompt,
+            "Qu’est-ce qui est sorti de ma poche depuis ce matin ?",
+          );
+          assert(!prompt.includes("Lait entier"));
+          return { intent: "other", lookup: "list", period: "today" };
+        },
+        (prompt) => {
+          assertStringIncludes(prompt, '"amount_cents":1200');
+          assertStringIncludes(prompt, '"has_receipt":true');
+          assertStringIncludes(prompt, '"status":"draft"');
+          return {
+            intent: "other",
+            reply:
+              "Aujourd’hui, je retrouve **un brouillon de 12 MAD** chez Marjane pour du lait.",
+          };
+        },
       );
-      assertStringIncludes(ambiguous.reply, "plusieurs dépenses");
-      assertStringIncludes(ambiguous.reply, "85,00 MAD");
-      assertStringIncludes(ambiguous.reply, "45,00 MAD");
-      assert(!ambiguous.reply.includes("Consultez"));
-      assertEquals(queried?.searchParams.getAll("or").length, 2);
-
-      next = {
-        intent: "other",
-        lookup: "detail",
-        query: "Taxi Bleu",
-        detail_field: "all",
-        detail_date: "2026-11-12",
-      };
-      const details = await ask(
-        "Donne-moi les détails de celle du 12 novembre.",
+      const list = await ask(
+        "Qu’est-ce qui est sorti de ma poche depuis ce matin ?",
       );
-      assertStringIncludes(details.reply, "**Projet ou client** : Atlas");
-      assertStringIncludes(
-        details.reply,
-        "**Motif** : Trajet vers le rendez-vous client",
-      );
-      assertStringIncludes(
-        details.reply,
-        "**Justificatif** : Joint à la dépense",
-      );
-      assert(!details.reply.includes("private-receipt.pdf"));
-
-      next = { intent: "other", lookup: "detail", detail_field: "reason" };
-      const history = [{ author: "rembo", body: details.reply }];
-      const followUp = await ask("Et le motif ?", history);
-      assertStringIncludes(
-        followUp.reply,
-        "**Motif** : Trajet vers le rendez-vous client",
-      );
-      assertEquals(queried?.searchParams.get("expense_date"), "eq.2026-11-12");
-      assertEquals(queried?.searchParams.get("amount_cents"), "eq.8500");
-
-      next = {
-        intent: "other",
-        lookup: "detail",
-        query: "Taxi Bleu",
-        detail_amount_mad: 85,
-        detail_field: "decision_reason",
-      };
-      const rejected = await ask("لماذا رُفض هذا المصروف؟", history);
-      assertStringIncludes(rejected.reply, "**الحالة** : مرفوضة");
-      assertStringIncludes(
-        rejected.reply,
-        "Le justificatif ne correspond pas au trajet.",
+      assertEquals(
+        list,
+        "Aujourd’hui, je retrouve **un brouillon de 12 MAD** chez Marjane pour du lait.",
       );
 
-      next = {
-        intent: "other",
-        lookup: "detail",
-        query: "Inconnu",
-        detail_field: "receipt",
-      };
-      const missing = await ask("Ai-je un reçu pour ma dépense Inconnu ?");
-      assertStringIncludes(missing.reply, "aucune dépense personnelle");
-      assertEquals(read, 5);
-
-      const initialCalls = completions;
-      const today = await ask("Liste de mes dépenses de ce jour");
-      assertStringIncludes(today.reply, "**Dépenses d’aujourd’hui**");
-      assertStringIncludes(
-        today.reply,
-        "• **Marjane** · Lait entier · 12,00 MAD · Brouillon",
+      turns.push(
+        (prompt) => {
+          assertStringIncludes(prompt, "Oui sur achat de lait");
+          assertStringIncludes(prompt, list);
+          return {
+            intent: "other",
+            lookup: "detail",
+            query: "Lait",
+            detail_field: "receipt",
+          };
+        },
+        (prompt) => {
+          assertStringIncludes(prompt, '"reason":"Lait entier"');
+          return {
+            intent: "other",
+            reply:
+              "Oui, le justificatif est joint à l’achat de lait chez Marjane.",
+          };
+        },
       );
-      assert(!("lookup" in today));
-      const informal = await ask(
-        "Les dépenses que j’ai eu a effectuer ce jour",
+      assertEquals(
+        await ask("Oui sur achat de lait", [{ author: "rembo", body: list }]),
+        "Oui, le justificatif est joint à l’achat de lait chez Marjane.",
       );
-      assertEquals(informal.reply, today.reply);
-      const arabic = await ask("عطيني مصاريف اليوم");
-      assertStringIncludes(arabic.reply, "**مصاريف اليوم**");
-      assertStringIncludes(arabic.reply, "مسودة");
 
-      const oldReply = [{
-        author: "rembo",
-        body:
-          "Pour consulter vos dépenses, rendez-vous dans l’écran Dépenses. Souhaitez-vous des précisions sur un achat en particulier ?",
-      }];
-      const typo = await ask("Oui. Achat de 'ait", oldReply);
-      const named = await ask("Oui sur achat de lait", oldReply);
-      assertStringIncludes(named.reply, "**Motif** : Lait entier");
-      assertStringIncludes(named.reply, "**Montant** : 12,00 MAD");
-      assertEquals(typo.reply, named.reply);
-      const afterList = await ask("Oui sur achat de lait", [{
-        author: "rembo",
-        body: today.reply,
-      }]);
-      assertEquals(afterList.reply, named.reply);
-
-      emptyList = true;
-      assertStringIncludes(
-        (await ask("Mes dépenses d’aujourd’hui")).reply,
-        "Aucune dépense enregistrée",
+      turns.push(
+        () => ({
+          intent: "other",
+          lookup: "detail",
+          query: "Inconnu",
+          detail_field: "receipt",
+        }),
+        (prompt) => {
+          assertStringIncludes(prompt, '"expenses":[]');
+          return {
+            intent: "other",
+            reply:
+              "Je ne retrouve pas cet achat. Tu te souviens du nom du magasin ?",
+          };
+        },
       );
-      assertEquals(completions, initialCalls);
+      assertEquals(
+        await ask("Ai-je un reçu pour l’achat Inconnu ?"),
+        "Je ne retrouve pas cet achat. Tu te souviens du nom du magasin ?",
+      );
+
+      turns.push(
+        () => ({ intent: "other", lookup: "policy", query: "Transport" }),
+        (prompt) => {
+          assertStringIncludes(prompt, '"deadline_days":30');
+          assertStringIncludes(prompt, '"limit_cents":20000');
+          return {
+            intent: "other",
+            reply:
+              "Tu disposes de 30 jours pour déclarer le transport, avec un plafond de 200 MAD.",
+          };
+        },
+      );
+      assertEquals(
+        await ask(
+          "Jusqu’à quand puis-je soumettre mon trajet et quel est le plafond ?",
+        ),
+        "Tu disposes de 30 jours pour déclarer le transport, avec un plafond de 200 MAD.",
+      );
+
+      turns.push(
+        () => ({ intent: "other", reply: null }),
+        (prompt) => {
+          assertStringIncludes(prompt, "Dernière étape");
+          return {
+            intent: "other",
+            reply:
+              "Voici 2 étapes pour commencer : ouvre une dépense, puis ajoute le justificatif.",
+          };
+        },
+      );
+      assertEquals(
+        await ask("Comment joindre un document ?"),
+        "Voici 2 étapes pour commencer : ouvre une dépense, puis ajoute le justificatif.",
+      );
+      turns.push(
+        () => ({ intent: "other", lookup: "list", period: "today" }),
+        (prompt) => {
+          assertStringIncludes(prompt, '"amount_cents":1200');
+          return { intent: "other", lookup: "policy", query: "Transport" };
+        },
+        (prompt) => {
+          assertStringIncludes(prompt, '"amount_cents":1200');
+          assertStringIncludes(prompt, '"deadline_days":30');
+          assertStringIncludes(prompt, "Dernière étape");
+          return {
+            intent: "other",
+            reply:
+              "Tu as un brouillon de 12 MAD aujourd’hui. Pour déclarer ton transport, tu as 30 jours.",
+          };
+        },
+      );
+      assertEquals(
+        await ask(
+          "Qu’est-ce que j’ai aujourd’hui et quand dois-je déclarer mes trajets ?",
+        ),
+        "Tu as un brouillon de 12 MAD aujourd’hui. Pour déclarer ton transport, tu as 30 jours.",
+      );
+      assertEquals(reads, 4);
     } finally {
       globalThis.fetch = original;
       for (const [key, value] of Object.entries(previous)) {
@@ -541,29 +557,4 @@ Deno.test({
       }
     }
   },
-});
-
-Deno.test("daily shortcuts distinguish listings, totals and expense declarations", () => {
-  assertEquals(directExpenseList("Mes dépenses d’hier")?.period, "yesterday");
-  assertEquals(directExpenseList("Combien ai-je dépensé aujourd’hui ?"), null);
-  assertEquals(
-    directExpenseList("Compare mes dépenses d’hier et d’aujourd’hui"),
-    null,
-  );
-  assertEquals(directExpenseList("Dépenses de transport de ce jour"), null);
-  assertEquals(namedExpenseFollowUp("Achat de lait", []), null);
-  assertEquals(
-    namedExpenseFollowUp("Oui sur achat de lait à 12 DH", [
-      { author: "rembo", body: "Quelle dépense ?" },
-    ]),
-    null,
-  );
-  assertEquals(summaryDates("today", "2026-01-01"), {
-    from: "2026-01-01",
-    through: "2026-01-01",
-  });
-  assertEquals(summaryDates("yesterday", "2026-01-01"), {
-    from: "2025-12-31",
-    through: "2025-12-31",
-  });
 });

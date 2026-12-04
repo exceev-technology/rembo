@@ -14,30 +14,14 @@ import {
   asTitle,
   CATEGORY_NAMES,
   type Draft,
+  type Lookup,
   MAX_MESSAGE_LENGTH,
   type SessionContext,
-  type SummaryPeriod,
   type Turn,
   understand,
 } from "../whatsapp-webhook/conversation.ts";
-import {
-  categoryArabic,
-  type Lang,
-  mad,
-  messageLang,
-  nextStep,
-  phrase,
-  same,
-  spokenAmount,
-} from "../whatsapp-webhook/phrases.ts";
-
-import {
-  directExpenseList,
-  directExpenseQuestion,
-  expenseDetails,
-  expenseList,
-  namedExpenseFollowUp,
-} from "./expense_details.ts";
+import { type Lang, messageLang, same } from "../whatsapp-webhook/phrases.ts";
+import { expenseFacts } from "./expense_details.ts";
 
 const env = (name: string) => Deno.env.get(name) ?? "";
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -231,190 +215,59 @@ export async function handle(request: Request): Promise<Response> {
     return json({ message, draft: proposal, reply: answer.text, voice });
   };
 
-  const list = directExpenseList(message);
-  if (list) {
-    const answer = await expenseList(
+  const session: SessionContext = {
+    role,
+    navigation: NAVIGATION[role],
+    preferred_language: preferredLanguage,
+    current_date: moroccoDay(),
+  };
+  const observations: { lookup: Lookup; facts: unknown }[] = [];
+  const ask = (final = false) =>
+    understand(
+      model,
+      history,
+      draft,
+      message,
+      lang === "ar" ? "Modern Standard Arabic" : "French",
+      { channel: "app", session, observations, final },
+    );
+  let result = await ask();
+  while (
+    result?.intent === "other" && result.lookup && observations.length < 2
+  ) {
+    const lookup = result.lookup;
+    if (
+      observations.some((item) =>
+        JSON.stringify(item.lookup) === JSON.stringify(lookup)
+      )
+    ) break;
+    const facts = await expenseFacts(
       asUser,
       user.id,
-      list,
-      summaryDates(list.period, moroccoDay()),
-      lang,
+      lookup,
+      session.current_date,
     );
-    return answer ? respond(answer, draft) : json({ error: "server" }, 500);
-  }
-  const named = namedExpenseFollowUp(message, history);
-  if (named) {
-    const answer = await expenseDetails(asUser, user.id, named, lang);
-    return answer ? respond(answer, draft) : json({ error: "server" }, 500);
-  }
-
-  const result = await understand(
-    model,
-    history,
-    draft,
-    message,
-    lang === "ar" ? "Modern Standard Arabic" : "French",
-    {
-      channel: "app",
-      session: {
-        role,
-        navigation: NAVIGATION[role],
-        preferred_language: preferredLanguage,
-        current_date: moroccoDay(),
-      },
-    },
-  );
-  const requested = result?.intent === "other" ? result.lookup : undefined;
-  const direct = directExpenseQuestion(message, history);
-  if (requested?.kind === "detail") {
-    // Older models sometimes omit the date/amount when a follow-up is clear.
-    const focus = direct &&
-        (!requested.query ||
-          requested.query.toLowerCase() === direct.query.toLowerCase())
-      ? direct
-      : null;
-    const answer = await expenseDetails(asUser, user.id, {
-      ...requested,
-      query: requested.query || focus?.query || "",
-      date: requested.date ?? focus?.date,
-      amountCents: requested.amountCents ?? focus?.amountCents,
-      latest: requested.latest || !!focus?.latest,
-    }, lang);
-    return answer ? respond(answer, draft) : json({ error: "server" }, 500);
+    observations.push({ lookup, facts: facts ?? { read_error: true } });
+    result = await ask(observations.length === 2);
   }
   if (
-    direct &&
-    (!result ||
-      (result.intent === "other" &&
-        (!requested || requested.kind === "status")))
+    result && (!result.reply || (result.intent === "other" && result.lookup))
   ) {
-    const answer = await expenseDetails(asUser, user.id, direct, lang);
-    return answer ? respond(answer, draft) : json({ error: "server" }, 500);
+    result = await ask(true);
   }
-  if (!result) return json({ error: "assistant_unavailable" }, 503);
+  if (!result?.reply || (result.intent === "other" && result.lookup)) {
+    return json({ error: "assistant_unavailable" }, 503);
+  }
 
-  if (result.intent === "other") {
-    if (result.lookup?.kind === "list") {
-      const lookup = result.lookup;
-      const answer = await expenseList(
-        asUser,
-        user.id,
-        lookup,
-        summaryDates(lookup.period, moroccoDay()),
-        lang,
-      );
-      return answer ? respond(answer, draft) : json({ error: "server" }, 500);
-    }
-    if (result.lookup?.kind === "summary") {
-      const { period, query: category } = result.lookup;
-      const { from, through } = summaryDates(period, moroccoDay());
-      let count = 0;
-      let totalCents = 0;
-      let after: string | undefined;
-      const pageSize = 500;
-      // The caller's JWT applies RLS. Keep the scope to their own submitted
-      // expenses even when their role can see coworkers' rows.
-      while (true) {
-        let query = asUser.from("expenses").select("id, amount_cents")
-          .eq("employee_id", user.id).neq("status", "draft")
-          .gte("expense_date", from).lte("expense_date", through)
-          .order("id").limit(pageSize);
-        if (category) query = query.eq("category", category);
-        if (after) query = query.gt("id", after);
-        const { data, error } = await query;
-        if (error) return json({ error: "server" }, 500);
-        count += data.length;
-        totalCents += data.reduce(
-          (sum, expense) => sum + expense.amount_cents,
-          0,
-        );
-        if (data.length < pageSize) break;
-        after = data.at(-1)!.id;
-      }
-      const scope = category
-        ? ` · ${lang === "ar" ? categoryArabic(category) : category}`
-        : "";
-      const title = lang === "ar"
-        ? `المصاريف المصرّح بها (${from} إلى ${through})${scope}`
-        : `Dépenses déclarées du ${from} au ${through}${scope}`;
-      const answer = lang === "ar"
-        ? `**${title}**\n\n• العدد: ${count}\n• المجموع: ${mad(totalCents)}`
-        : `**${title}**\n\n• Nombre de dépenses : ${count}\n• Total : ${
-          mad(totalCents)
-        }`;
-      const spoken = lang === "ar"
-        ? `عدد المصاريف المصرّح بها خلال الفترة هو ${count}، بإجمالي ${
-          spokenAmount(totalCents, lang)
-        }.`
-        : `Sur la période, ${count} dépenses déclarées, pour un total de ${
-          spokenAmount(totalCents, lang)
-        }.`;
-      return respond({ text: answer, spoken }, draft);
-    }
-    if (result.lookup) {
-      return json({
-        message,
-        draft,
-        lookup: result.lookup,
-        reply: result.reply ?? "",
-      });
-    }
-    return respond(
-      same(
-        result.reply ??
-          (lang === "ar"
-            ? "هل يمكنك توضيح ما الذي تريد معرفته أو إنجازه في ريمبو؟"
-            : "Pouvez-vous préciser ce que vous souhaitez savoir ou faire dans REMBO ?"),
-      ),
-      draft,
-    );
-  }
-  if (result.intent === "cancel") {
-    return respond(
-      same(
-        lang === "ar"
-          ? "ألغيت المسودة في المحادثة."
-          : "Le brouillon de cette conversation est annulé.",
-      ),
-      null,
-    );
-  }
-  if (result.intent === "nothingPending") {
-    return respond(phrase("nothingPending", lang), draft);
-  }
-  const empty = readDraft({})!;
-  draft = result.fields
-    ? applyUpdate(
-      result.intent === "update" && draft ? draft : empty,
-      result.fields,
-    )
-    : empty;
-  return respond(
-    nextStep(draft, lang, result.reply ?? "", result.clarification, "app"),
-    draft,
-  );
-}
-
-export function summaryDates(period: SummaryPeriod, today: string) {
-  const date = new Date(today + "T00:00:00.000Z");
-  let through = today;
-  if (period === "today") return { from: today, through: today };
-  if (period === "yesterday") {
-    date.setUTCDate(date.getUTCDate() - 1);
-    const yesterday = date.toISOString().slice(0, 10);
-    return { from: yesterday, through: yesterday };
-  }
-  if (period === "last_7_days") {
-    date.setUTCDate(date.getUTCDate() - 6);
-  } else {
-    date.setUTCDate(1);
-    if (period === "last_month") {
-      date.setUTCDate(0);
-      through = date.toISOString().slice(0, 10);
-      date.setUTCDate(1);
+  if (observations.length === 0) {
+    if (result.intent === "cancel") {
+      draft = null;
+    } else if (result.intent === "new" || result.intent === "update") {
+      const base = result.intent === "update" && draft ? draft : readDraft({})!;
+      draft = result.fields ? applyUpdate(base, result.fields) : base;
     }
   }
-  return { from: date.toISOString().slice(0, 10), through };
+  return respond(same(result.reply), draft);
 }
 
 if (import.meta.main) Deno.serve(handle);
