@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rembo/core/widgets/rembo_logo.dart';
 
-import '../lib/core/widgets/rembo_logo.dart';
 import '../tool/preview_expense_chat.dart';
 
 void main() {

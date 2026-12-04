@@ -97,8 +97,8 @@ class _RoleShellState extends State<RoleShell>
   static const _chat = _TabSpec(
     ShellTab.chat,
     'Chat',
-    Icons.chat_bubble_outline_rounded,
-    Icons.chat_bubble_rounded,
+    Icons.sms_outlined,
+    Icons.sms_rounded,
   );
 
   static List<_TabSpec> _tabsOf(UserRole role) => switch (role) {
@@ -132,14 +132,14 @@ class _RoleShellState extends State<RoleShell>
     ],
   };
 
-  static Widget _body(ShellTab tab) => switch (tab) {
+  static Widget _body(ShellTab tab, {required bool active}) => switch (tab) {
     ShellTab.home => const HomeTab(),
     ShellTab.overview => const OverviewTab(),
     ShellTab.expenses => const ExpensesTab(),
     ShellTab.exceptions => const ExceptionsTab(),
     ShellTab.exports => const ExportTab(),
     ShellTab.activity => const ActivityTab(),
-    ShellTab.chat => const ExpenseChatScreen(),
+    ShellTab.chat => ExpenseChatScreen(active: active),
     ShellTab.profile => const ProfileTab(),
   };
 
@@ -194,7 +194,10 @@ class _RoleShellState extends State<RoleShell>
                           },
                           child: IndexedStack(
                             index: current,
-                            children: [for (final t in _tabs) _body(t.tab)],
+                            children: [
+                              for (var i = 0; i < _tabs.length; i++)
+                                _body(_tabs[i].tab, active: i == current),
+                            ],
                           ),
                         ),
                       ),

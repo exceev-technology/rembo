@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,7 +26,7 @@ class _ChatBackend extends DemoBackend {
       };
     }
     return {
-      'message': message,
+      'message': message ?? 'Taxi pour Atlas, 60 DH',
       'reply':
           'Le taxi est prêt à être relu.\n\n'
           '• Fournisseur : **Taxi**\n• **Montant** : 60,00 MAD',
@@ -41,6 +43,85 @@ class _ChatBackend extends DemoBackend {
 }
 
 void main() {
+  testWidgets('the microphone can discard or send a recorded message', (
+    tester,
+  ) async {
+    final backend = _ChatBackend();
+    final state = AppState(backend);
+    addTearDown(state.dispose);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const channel = MethodChannel('com.llfbandit.record/messages');
+    String? path;
+    var allowed = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'create':
+          final id = (call.arguments as Map)['recorderId'];
+          final events = MethodChannel('com.llfbandit.record/events/$id');
+          messenger.setMockMethodCallHandler(events, (_) async => null);
+          addTearDown(() => messenger.setMockMethodCallHandler(events, null));
+        case 'hasPermission':
+          return allowed;
+        case 'start':
+          path = (call.arguments as Map)['path'] as String;
+          File(path!).writeAsBytesSync([1, 2, 3]);
+        case 'stop':
+          return path;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.runAsync(() => state.signIn(DemoBackend.marius.email, 'x'));
+    await tester.pumpWidget(
+      AppScope(
+        state: state,
+        child: const MaterialApp(home: ExpenseChatScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> tapAndWait(String tooltip, Finder result) async {
+      await tester.tap(find.byTooltip(tooltip));
+      for (var i = 0; i < 40 && result.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(result, findsOneWidget);
+    }
+
+    expect(find.byIcon(Icons.attach_file_rounded), findsNothing);
+    await tapAndWait(
+      'Enregistrer un vocal',
+      find.text('Autorisez REMBO à utiliser le microphone.'),
+    );
+    expect(backend.lastRequest, isNull);
+    allowed = true;
+    await tapAndWait(
+      'Enregistrer un vocal',
+      find.byTooltip('Annuler le vocal'),
+    );
+    await tapAndWait(
+      'Annuler le vocal',
+      find.byTooltip('Enregistrer un vocal'),
+    );
+    expect(backend.lastRequest, isNull);
+    expect(File(path!).existsSync(), isFalse);
+
+    await tapAndWait(
+      'Enregistrer un vocal',
+      find.byTooltip('Envoyer le vocal'),
+    );
+    await tapAndWait('Envoyer le vocal', find.text('Écouter la réponse'));
+    expect(backend.lastRequest, containsPair('audio', 'AQID'));
+    expect(backend.lastRequest, containsPair('mime', 'audio/mp4'));
+    expect(backend.lastRequest, isNot(contains('message')));
+    expect(find.text('Taxi pour Atlas, 60 DH'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
     'chat keeps the proposal during a policy question and opens review',
     (tester) async {

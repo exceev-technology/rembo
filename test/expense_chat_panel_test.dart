@@ -43,6 +43,13 @@ void main() {
       (inactiveHighlight.decoration as BoxDecoration).color,
       RemboColors.surface,
     );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('chat-highlight')),
+        matching: find.byIcon(Icons.sms_outlined),
+      ),
+      findsOneWidget,
+    );
 
     expect(find.byKey(const ValueKey('rembo-chat-launcher')), findsNothing);
     expect(find.byType(FloatingActionButton), findsNothing);
@@ -62,6 +69,13 @@ void main() {
     expect(
       (activeHighlight.decoration as BoxDecoration).color,
       RemboColors.indigo,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('chat-highlight-selected')),
+        matching: find.byIcon(Icons.sms_rounded),
+      ),
+      findsOneWidget,
     );
 
     expect(

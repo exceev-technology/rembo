@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:record/record.dart';
 
 import '../../core/data/app_state.dart';
 import '../../core/data/chat_history.dart';
@@ -11,9 +13,10 @@ import '../../core/widgets/rembo_widgets.dart';
 import '../expenses/expense_form_screen.dart';
 
 class ExpenseChatScreen extends StatefulWidget {
-  const ExpenseChatScreen({super.key, this.panel = false});
+  const ExpenseChatScreen({super.key, this.panel = false, this.active = true});
 
   final bool panel;
+  final bool active;
 
   @override
   State<ExpenseChatScreen> createState() => _ExpenseChatScreenState();
@@ -28,17 +31,24 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
   static const _player = MethodChannel('rembo/chat_audio');
   bool _played = false;
   String? _error;
+  AudioRecorder? _recorder;
+  Directory? _recordingDirectory;
+  bool _recording = false;
+  bool _changingRecording = false;
+  int _recordingGeneration = 0;
+  late final AppLifecycleListener _recordingLifecycle;
 
-  static const _audioTypes = {
-    'ogg': 'audio/ogg',
-    'opus': 'audio/ogg',
-    'mp3': 'audio/mpeg',
-    'wav': 'audio/wav',
-    'webm': 'audio/webm',
-    'm4a': 'audio/mp4',
-    'mp4': 'audio/mp4',
-    'flac': 'audio/flac',
-  };
+  @override
+  void initState() {
+    super.initState();
+    _recordingLifecycle = AppLifecycleListener(onPause: _cancelRecording);
+  }
+
+  @override
+  void didUpdateWidget(covariant ExpenseChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active) _cancelRecording();
+  }
 
   @override
   void didChangeDependencies() {
@@ -46,6 +56,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
     final state = AppScope.of(context);
     final account = state.chatAccount;
     if (_history == state.chat && _account == account) return;
+    _cancelRecording();
     _history?.removeListener(_changed);
     _history = state.chat..addListener(_changed);
     _account = account;
@@ -75,6 +86,15 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
   @override
   void dispose() {
     _history?.removeListener(_changed);
+    _recordingLifecycle.dispose();
+    _recordingGeneration++;
+    final recorder = _recorder;
+    final directory = _recordingDirectory;
+    if (recorder != null) {
+      unawaited(
+        recorder.dispose().whenComplete(() => _deleteRecording(directory)),
+      );
+    }
     if (_played) unawaited(_stopPlayback());
     _input.dispose();
     _scroll.dispose();
@@ -100,7 +120,108 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
     }
   }
 
-  Future<void> _send({bool audio = false}) async {
+  Future<void> _startRecording() async {
+    if (_changingRecording || _recording) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _error = null;
+      _changingRecording = true;
+    });
+    final generation = ++_recordingGeneration;
+    final recorder = _recorder ??= AudioRecorder();
+    Directory? directory;
+    try {
+      if (!await recorder.hasPermission()) {
+        throw const RemboException('Autorisez REMBO à utiliser le microphone.');
+      }
+      if (!mounted || generation != _recordingGeneration) return;
+      directory = await Directory.systemTemp.createTemp('rembo-chat-');
+      if (!mounted || generation != _recordingGeneration) return;
+      if (_played) await _stopPlayback();
+      if (!mounted || generation != _recordingGeneration) return;
+      await recorder.start(
+        const RecordConfig(encoder: AudioEncoder.aacLc, numChannels: 1),
+        path: '${directory.path}/voice.m4a',
+      );
+      if (!mounted) return;
+      if (generation != _recordingGeneration) {
+        await recorder.cancel();
+        return;
+      }
+      _recordingDirectory = directory;
+      directory = null;
+      setState(() => _recording = true);
+    } on RemboException catch (error) {
+      if (mounted) setState(() => _error = tr(error.message));
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = tr('Impossible d’enregistrer le vocal.'));
+      }
+    } finally {
+      await _deleteRecording(directory);
+      if (mounted) setState(() => _changingRecording = false);
+    }
+  }
+
+  void _cancelRecording() {
+    _recordingGeneration++;
+    if (_recording && !_changingRecording) {
+      unawaited(_finishRecording(send: false));
+    }
+  }
+
+  Future<void> _deleteRecording(Directory? directory) async {
+    try {
+      await directory?.delete(recursive: true);
+    } on FileSystemException {
+      // The recorder or OS may have already removed the temporary files.
+    }
+  }
+
+  Future<void> _finishRecording({required bool send}) async {
+    if (!_recording || _changingRecording) return;
+    setState(() => _changingRecording = true);
+    final generation = _recordingGeneration;
+    final directory = _recordingDirectory;
+    _recordingDirectory = null;
+    try {
+      if (!send) {
+        await _recorder!.cancel();
+        return;
+      }
+      final path = await _recorder!.stop();
+      if (!mounted || generation != _recordingGeneration) return;
+      if (path == null) {
+        throw const RemboException('Le vocal est vide.');
+      }
+      final file = File(path);
+      final length = await file.length();
+      if (length == 0) throw const RemboException('Le vocal est vide.');
+      if (length > 5 * 1024 * 1024) {
+        throw const RemboException('Le vocal dépasse 5 Mo.');
+      }
+      final bytes = await file.readAsBytes();
+      if (mounted && generation == _recordingGeneration) {
+        unawaited(_send(voice: bytes));
+      }
+    } on RemboException catch (error) {
+      if (mounted) setState(() => _error = tr(error.message));
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = tr('Impossible d’enregistrer le vocal.'));
+      }
+    } finally {
+      await _deleteRecording(directory);
+      if (mounted) {
+        setState(() {
+          _recording = false;
+          _changingRecording = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _send({Uint8List? voice}) async {
     final message = _input.text.trim();
     final state = AppScope.read(context);
     final history = state.chat;
@@ -110,7 +231,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
         thread == null ||
         thread.busy ||
         !history.belongsTo(account) ||
-        (!audio && message.isEmpty)) {
+        (voice == null && message.isEmpty)) {
       return;
     }
     final language = Localizations.localeOf(context).languageCode;
@@ -127,19 +248,9 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
         'draft': thread.draft,
         'language': language,
       };
-      if (audio) {
-        final file = await FilePicker.pickFile(
-          type: FileType.custom,
-          allowedExtensions: _audioTypes.keys.toList(),
-        );
-        if (file == null) return;
-        final mime = _audioTypes[file.extension?.toLowerCase()];
-        final length = await file.length();
-        if (mime == null || length == null || length > 5 * 1024 * 1024) {
-          throw const RemboException('Choisissez un audio de moins de 5 Mo.');
-        }
-        request['audio'] = base64Encode(await file.readAsBytes());
-        request['mime'] = mime;
+      if (voice != null) {
+        request['audio'] = base64Encode(voice);
+        request['mime'] = 'audio/mp4';
       } else {
         request['message'] = message;
       }
@@ -163,7 +274,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
         voice: reply['voice'] as String?,
       );
       if (mounted && identical(history.active, thread)) {
-        if (!audio && _input.text.trim() == message) _input.clear();
+        if (voice == null && _input.text.trim() == message) _input.clear();
         _scrollToLatest();
       }
     } on RemboException catch (error) {
@@ -299,7 +410,12 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
         : const [];
     final busy = thread?.busy ?? false;
     final ready = sameAccount && history.ready;
-    final canSend = ready && !busy;
+    final voiceInProgress = _recording || _changingRecording;
+    final canSend = ready && !busy && !voiceInProgress;
+    final supportsMicrophone =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
     return Scaffold(
       backgroundColor: RemboColors.background,
       appBar: AppBar(
@@ -316,7 +432,8 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
           PopupMenuButton<({ChatThread thread, bool delete})>(
             tooltip: tr('Historique des conversations'),
             icon: const Icon(Icons.history_rounded),
-            enabled: sameAccount && history.threads.isNotEmpty,
+            enabled:
+                !voiceInProgress && sameAccount && history.threads.isNotEmpty,
             onSelected: (action) {
               if (action.delete) {
                 unawaited(_confirmDelete(history, action.thread));
@@ -357,7 +474,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
           IconButton(
             tooltip: tr('Nouvelle conversation'),
             icon: const Icon(Icons.edit_square, size: 22),
-            onPressed: !sameAccount || !history.ready || turns.isEmpty
+            onPressed: !ready || voiceInProgress || turns.isEmpty
                 ? null
                 : () => _switchThread(history.start),
           ),
@@ -444,8 +561,14 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
               ),
             _ChatComposer(
               controller: _input,
-              enabled: ready,
-              onAttach: canSend ? () => _send(audio: true) : null,
+              enabled: ready && !_changingRecording,
+              recording: _recording,
+              showMicrophone: supportsMicrophone,
+              onRecord: canSend && widget.active ? _startRecording : null,
+              onCancelRecording: _changingRecording ? null : _cancelRecording,
+              onSendRecording: _changingRecording
+                  ? null
+                  : () => _finishRecording(send: true),
               onSend: canSend ? () => _send() : null,
             ),
           ],
@@ -459,13 +582,21 @@ class _ChatComposer extends StatelessWidget {
   const _ChatComposer({
     required this.controller,
     required this.enabled,
-    this.onAttach,
+    required this.recording,
+    required this.showMicrophone,
+    this.onRecord,
+    this.onCancelRecording,
+    this.onSendRecording,
     this.onSend,
   });
 
   final TextEditingController controller;
   final bool enabled;
-  final VoidCallback? onAttach;
+  final bool recording;
+  final bool showMicrophone;
+  final VoidCallback? onRecord;
+  final VoidCallback? onCancelRecording;
+  final VoidCallback? onSendRecording;
   final VoidCallback? onSend;
 
   @override
@@ -484,44 +615,71 @@ class _ChatComposer extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            IconButton(
-              onPressed: onAttach,
-              tooltip: tr('Joindre un audio'),
-              icon: const Icon(Icons.attach_file_rounded, size: 21),
-              color: RemboColors.muted,
-            ),
-            Expanded(
-              child: TextField(
-                controller: controller,
-                enabled: enabled,
-                style: RemboText.body,
-                maxLines: 3,
-                minLines: 1,
-                decoration: InputDecoration(
-                  hintText: tr('Votre message'),
-                  hintStyle: RemboText.body.copyWith(color: RemboColors.muted),
-                  fillColor: RemboColors.background,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 13,
-                  ),
-                  border: outline,
-                  enabledBorder: outline,
-                  focusedBorder: outline.copyWith(
-                    borderSide: const BorderSide(
-                      color: RemboColors.indigo,
-                      width: 1.4,
-                    ),
-                  ),
+            if (showMicrophone)
+              IconButton(
+                onPressed: recording ? onCancelRecording : onRecord,
+                tooltip: tr(
+                  recording ? 'Annuler le vocal' : 'Enregistrer un vocal',
                 ),
+                icon: Icon(
+                  recording
+                      ? Icons.delete_outline_rounded
+                      : Icons.mic_none_rounded,
+                  size: 23,
+                ),
+                color: recording
+                    ? Theme.of(context).colorScheme.error
+                    : RemboColors.indigo,
               ),
+            Expanded(
+              child: recording
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                      child: Text(
+                        tr('Enregistrement en cours…'),
+                        style: RemboText.body.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    )
+                  : TextField(
+                      controller: controller,
+                      enabled: enabled,
+                      style: RemboText.body,
+                      maxLines: 3,
+                      minLines: 1,
+                      decoration: InputDecoration(
+                        hintText: tr('Votre message'),
+                        hintStyle: RemboText.body.copyWith(
+                          color: RemboColors.muted,
+                        ),
+                        fillColor: RemboColors.background,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 13,
+                        ),
+                        border: outline,
+                        enabledBorder: outline,
+                        focusedBorder: outline.copyWith(
+                          borderSide: const BorderSide(
+                            color: RemboColors.indigo,
+                            width: 1.4,
+                          ),
+                        ),
+                      ),
+                    ),
             ),
             const SizedBox(width: 8),
             ValueListenableBuilder<TextEditingValue>(
               valueListenable: controller,
               builder: (context, value, _) => IconButton.filled(
-                onPressed: value.text.trim().isEmpty ? null : onSend,
-                tooltip: tr('Envoyer'),
+                onPressed: recording
+                    ? onSendRecording
+                    : (value.text.trim().isEmpty ? null : onSend),
+                tooltip: tr(recording ? 'Envoyer le vocal' : 'Envoyer'),
                 icon: const Icon(Icons.arrow_upward_rounded, size: 21),
                 style: IconButton.styleFrom(
                   backgroundColor: RemboColors.indigo,
