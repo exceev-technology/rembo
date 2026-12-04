@@ -458,7 +458,6 @@ class SupabaseBackend extends RemboBackend {
         'audio_not_configured' => 'La transcription audio n’est pas activée.',
         'unheard' || 'transcription' => 'Impossible de transcrire cet audio.',
         'daily_limit' => 'La limite quotidienne de l’assistant est atteinte.',
-        'history_too_long' => 'Ce fil est très long. Ouvrez une nouvelle conversation pour continuer.',
         'message' ||
         'audio' ||
         'size' => 'Le message est vide ou dépasse la taille autorisée.',

@@ -4,8 +4,6 @@
 library;
 
 const arabic = <String, String>{
-  'Ce fil est très long. Ouvrez une nouvelle conversation pour continuer.':
-      'هذه المحادثة طويلة جدًا. افتح محادثة جديدة للمتابعة.',
   'Cette conversation est trop longue. Ouvrez une nouvelle conversation pour continuer.':
       'هذه المحادثة طويلة جدًا. افتح محادثة جديدة للمتابعة.',
   'Ouvrir le chat REMBO': 'فتح محادثة ريمبو',
