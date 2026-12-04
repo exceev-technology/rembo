@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../lib/core/widgets/rembo_logo.dart';
 import '../tool/preview_expense_chat.dart';
 
 void main() {
@@ -30,7 +31,19 @@ void main() {
       addTearDown(app.state.dispose);
       const captureKey = ValueKey('chat-preview');
       await tester.pumpWidget(RepaintBoundary(key: captureKey, child: app));
+      final brandMark = find.byKey(const ValueKey('chat-brand-mark'));
+      await tester.runAsync(
+        () => precacheImage(
+          const AssetImage(RemboLogo.asset),
+          tester.element(brandMark),
+        ),
+      );
       await tester.pumpAndSettle();
+      final brandImage = find.descendant(
+        of: brandMark,
+        matching: find.byType(RawImage),
+      );
+      expect(tester.widget<RawImage>(brandImage).image, isNotNull);
 
       Future<void> capture(String path) async {
         if (path.isEmpty) return;
