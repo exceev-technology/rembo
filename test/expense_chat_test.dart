@@ -24,7 +24,9 @@ class _ChatBackend extends DemoBackend {
     }
     return {
       'message': message,
-      'reply': 'Le taxi est prêt à être relu.',
+      'reply':
+          'Le taxi est prêt à être relu.\n\n'
+          '• Fournisseur : **Taxi**\n• Montant : 60,00 MAD',
       'voice': 'UklGRg==',
       'draft': <String, dynamic>{
         'id': '5d8356bf-45d7-4de9-b4ab-2837baf61f01',
@@ -46,6 +48,15 @@ void main() {
       addTearDown(state.dispose);
       await tester.runAsync(() => state.signIn(DemoBackend.marius.email, 'x'));
       final before = state.mine.length;
+      await state.chat.open(state.chatAccount!, persist: false);
+      for (var i = 0; i < 8; i++) {
+        state.chat.append(
+          state.chat.active!,
+          message: i == 0 ? 'Ce taxi est pour Atlas' : 'Message de contexte',
+          reply: 'Contexte conservé',
+          draft: null,
+        );
+      }
 
       await tester.pumpWidget(
         AppScope(
@@ -63,6 +74,15 @@ void main() {
 
       await send('Taxi pour Atlas, 60 DH');
       expect(find.text('Le taxi est prêt à être relu.'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('chat-reply-list-row')),
+        findsNWidgets(2),
+      );
+      expect(backend.lastRequest?['history'], hasLength(16));
+      expect(
+        backend.lastRequest?['history'].toString(),
+        contains('Ce taxi est pour Atlas'),
+      );
       expect(find.text('REMBO'), findsOneWidget);
       expect(find.text('Écouter la réponse'), findsOneWidget);
       const channel = MethodChannel('rembo/chat_audio');

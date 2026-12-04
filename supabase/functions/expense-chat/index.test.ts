@@ -61,6 +61,10 @@ Deno.test({
       if (path.endsWith("/chat/completions")) {
         const prompt = body.messages[1].content;
         assertStringIncludes(prompt, "Taxi pour Atlas");
+        assertStringIncludes(
+          prompt,
+          "Référence conservée à la fin du premier tour",
+        );
         assertStringIncludes(prompt, '"amount_mad":50');
         assertStringIncludes(prompt, "plutôt 60 dirhams");
         return Response.json({
@@ -98,7 +102,17 @@ Deno.test({
           body: JSON.stringify({
             audio: "AQID",
             mime: "audio/mp4",
-            history: [{ author: "person", body: "Taxi pour Atlas" }],
+            history: [
+              {
+                author: "person",
+                body: "Taxi pour Atlas. " + "Détail. ".repeat(350) +
+                  "Référence conservée à la fin du premier tour",
+              },
+              ...Array.from({ length: 16 }, (_, i) => ({
+                author: i % 2 === 0 ? "rembo" : "person",
+                body: `Échange intermédiaire ${i}`,
+              })),
+            ],
             draft: {
               id,
               supplier: "Taxi",

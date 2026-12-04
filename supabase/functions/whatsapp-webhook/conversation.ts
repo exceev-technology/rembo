@@ -171,9 +171,9 @@ const CLAIM = new RegExp(
 
 /** The engine's own words, kept only when they hold no figure and do not
  * claim that something was done: those come from the database. */
-export function safeReply(value: unknown): string | null {
-  const reply = text(value, 400);
-  if (!reply || reply.length > 300) return null;
+export function safeReply(value: unknown, limit = 300): string | null {
+  const reply = text(value, limit + 1);
+  if (!reply || reply.length > limit) return null;
   return /\p{N}/u.test(reply) || CLAIM.test(reply) ? null : reply;
 }
 
@@ -205,6 +205,7 @@ function cents(value: unknown): number | null {
 export function toUnderstanding(
   raw: unknown,
   draft: Draft | null,
+  inApp = false,
 ): Understanding | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -238,7 +239,7 @@ export function toUnderstanding(
     case "other":
       return {
         intent: "other",
-        reply: safeReply(r.reply),
+        reply: safeReply(r.reply, inApp ? 1200 : 300),
         ...(r.lookup === "policy" || r.lookup === "status"
           ? { lookup: { kind: r.lookup, query: text(r.query, 80) ?? "" } }
           : {}),
@@ -312,10 +313,11 @@ export function prompt(
   draft: Draft | null,
   message: string,
   language = "French",
+  inApp = false,
 ) {
-  const turns = history.slice(-12).map((t) => ({
+  const turns = (inApp ? history : history.slice(-12)).map((t) => ({
     speaker: t.author === "person" ? "employee" : "rembo",
-    text: t.body.slice(0, 2000),
+    text: inApp ? t.body : t.body.slice(0, 2000),
     ...(t.expenseId
       ? { draft: t.expenseId === draft?.id ? "active" : "different" }
       : {}),
@@ -362,16 +364,27 @@ export async function understand(
                 role: "system",
                 content: CONVERSATION_INSTRUCTIONS +
                   (inApp
-                    ? "\nThis is the in-app assistant. For policy questions return intent other, " +
-                      'lookup:"policy", and optional query with the category name. For expense status ' +
-                      'return intent other, lookup:"status", and optional query with a short merchant ' +
-                      "or expense title. The app shows verified facts. Do not invent the answer. " +
-                      "The employee reviews and submits expenses in the form."
+                    ? `
+In this app, the conversation contains the entire active thread in chronological order.
+Use earlier details even after a detour. For a correction, use the current draft as the
+record and change only what the employee corrects. Prefer the newest explicit information
+when statements conflict. Distinguish a new expense from a follow-up, and ask a focused
+question if the reference is unclear. The employee reviews and submits in the form.
+
+Answer the actual question directly, in the requested language. For general questions,
+reply in natural language with enough detail to be useful. Use short paragraphs, simple
+bullets and occasional **bold** on key terms when helpful. Avoid filler and repeated summaries.
+For policy, use intent other and lookup "policy"; query is an exact French category
+from the list above, or empty for general company rules. For status use intent other
+and lookup "status"; query is the merchant or short expense name recovered from the thread,
+or empty for recent expenses. For lookups, reply is an optional short introduction.
+The app adds current facts. Do not guess any amount, limit, deadline, status or company rule.
+`
                     : ""),
               },
               {
                 role: "user",
-                content: prompt(history, draft, message, language),
+                content: prompt(history, draft, message, language, inApp),
               },
             ],
           }),
@@ -384,6 +397,7 @@ export async function understand(
         return toUnderstanding(
           parseJson(String(payload?.choices?.[0]?.message?.content ?? "")),
           draft,
+          inApp,
         );
       },
       800,

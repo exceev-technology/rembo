@@ -27,6 +27,7 @@ import {
 const env = (name: string) => Deno.env.get(name) ?? "";
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
+const MAX_HISTORY_LENGTH = 96_000;
 const AUDIO_TYPES = new Set([
   "audio/ogg",
   "audio/mpeg",
@@ -86,6 +87,20 @@ export async function handle(request: Request): Promise<Response> {
     body = parsed;
   } catch {
     return json({ error: "body" }, 400);
+  }
+
+  const history: Turn[] = Array.isArray(body.history)
+    ? body.history.flatMap((value: unknown): Turn[] => {
+      if (!value || typeof value !== "object") return [];
+      const { author, body } = value as Record<string, unknown>;
+      return (author === "person" || author === "rembo") &&
+          typeof body === "string" && body.trim()
+        ? [{ author, body }]
+        : [];
+    })
+    : [];
+  if (JSON.stringify(history).length > MAX_HISTORY_LENGTH) {
+    return json({ error: "history_too_long" }, 413);
   }
 
   const model = engine("CHAT") ??
@@ -163,14 +178,6 @@ export async function handle(request: Request): Promise<Response> {
   if (!message) return json({ error: "unheard" }, 422);
   if (message.length > MAX_MESSAGE_LENGTH) return json({ error: "size" }, 413);
 
-  const history: Turn[] = Array.isArray(body.history)
-    ? body.history.slice(-12).flatMap((t): Turn[] =>
-      t && (t.author === "person" || t.author === "rembo") &&
-        typeof t.body === "string"
-        ? [{ author: t.author, body: t.body.slice(0, 2000) }]
-        : []
-    )
-    : [];
   let draft = readDraft(body.draft);
   const result = await understand(
     model,
@@ -192,7 +199,7 @@ export async function handle(request: Request): Promise<Response> {
       try {
         const pcm = await patiently(
           speaker,
-          (e) => say(e, answer.spoken),
+          (e) => say(e, answer.spoken.replace(/\*\*([^*]+)\*\*/gu, "$1")),
           800,
           15_000,
         );
@@ -208,7 +215,12 @@ export async function handle(request: Request): Promise<Response> {
 
   if (result.intent === "other") {
     if (result.lookup) {
-      return json({ message, draft, lookup: result.lookup, reply: "" });
+      return json({
+        message,
+        draft,
+        lookup: result.lookup,
+        reply: result.reply ?? "",
+      });
     }
     return respond(
       result.reply ? same(result.reply) : phrase("other", lang),

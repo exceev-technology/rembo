@@ -118,9 +118,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
     try {
       final turns = thread.turns;
       final request = <String, Object?>{
-        'history': turns.length > 12
-            ? turns.sublist(turns.length - 12)
-            : List.of(turns),
+        'history': List.of(turns),
         'draft': thread.draft,
         'language': language,
       };
@@ -147,9 +145,10 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
       if (reply['lookup'] case final Map<String, dynamic> lookup) {
         await state.refresh();
         if (state.chatAccount != account) return;
-        answer = state.loadError == null
+        final facts = state.loadError == null
             ? _lookup(state, lookup)
             : tr('Impossible de charger les données de REMBO.');
+        answer = [if (answer.trim().isNotEmpty) answer, facts].join('\n\n');
       }
       history.append(
         thread,
@@ -192,7 +191,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
               : 'Projet ou client facultatif',
         ),
         for (final rule in rules)
-          '${tr(rule.category)} · ${formatMad(rule.limitCents)} · '
+          '• ${tr(rule.category)} : ${formatMad(rule.limitCents)} · '
               '${tr(rule.receiptRequired ? 'Justificatif requis' : 'Justificatif facultatif')}',
         if (query.isNotEmpty && rules.isEmpty)
           tr('Aucune règle trouvée pour cette catégorie.'),
@@ -214,7 +213,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
           : matches
                 .map(
                   (e) =>
-                      '${e.title} · ${formatDayShort(e.date ?? e.createdAt)} · '
+                      '• ${e.title} : ${formatDayShort(e.date ?? e.createdAt)} · '
                       '${formatMad(e.amountCents)} · ${e.status.label}',
                 )
                 .join('\n');
@@ -508,12 +507,13 @@ class _MessageBubble extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  body,
-                  style: RemboText.body.copyWith(
-                    color: person ? Colors.white : RemboColors.ink,
-                  ),
-                ),
+                if (person)
+                  Text(
+                    body,
+                    style: RemboText.body.copyWith(color: Colors.white),
+                  )
+                else
+                  _ReplyContent(body),
                 if (onPlay != null)
                   TextButton.icon(
                     onPressed: onPlay,
@@ -526,5 +526,88 @@ class _MessageBubble extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+/// Renders the small set of formatting REMBO and the model use in replies.
+/// Any other syntax stays plain text, including model-provided links.
+class _ReplyContent extends StatelessWidget {
+  const _ReplyContent(this.body);
+
+  final String body;
+  static final _bullet = RegExp(r'^(?:[•*–-]|\d{1,2}[.)])\s+');
+  static final _heading = RegExp(r'^#{1,3}\s+');
+  static final _bold = RegExp(r'\*\*([^*\n]+)\*\*');
+
+  List<InlineSpan> _styled(String text) {
+    final parts = <InlineSpan>[];
+    var cursor = 0;
+    for (final match in _bold.allMatches(text)) {
+      if (match.start > cursor) {
+        parts.add(TextSpan(text: text.substring(cursor, match.start)));
+      }
+      parts.add(
+        TextSpan(
+          text: match.group(1),
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      );
+      cursor = match.end;
+    }
+    if (cursor < text.length) parts.add(TextSpan(text: text.substring(cursor)));
+    return parts;
+  }
+
+  Widget _line(String line) {
+    final marker = _bullet.firstMatch(line);
+    if (marker == null) {
+      final heading = _heading.firstMatch(line);
+      final text = heading == null ? line : line.substring(heading.end);
+      final style = heading == null ? RemboText.body : RemboText.subtitle;
+      if (!_bold.hasMatch(text)) return Text(text, style: style);
+      return Text.rich(TextSpan(children: _styled(text)), style: style);
+    }
+
+    final detail = line.substring(marker.end);
+    final colon = detail.indexOf(':');
+    final labeled = colon > 0 && colon <= 32;
+    final spans = labeled
+        ? [
+            TextSpan(
+              text: detail.substring(0, colon + 1),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            ..._styled(detail.substring(colon + 1)),
+          ]
+        : _styled(detail);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        key: const ValueKey('chat-reply-list-row'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const ExcludeSemantics(
+            child: Text('•', style: TextStyle(color: RemboColors.indigo)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(TextSpan(children: spans), style: RemboText.body),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (final line in body.trim().split('\n'))
+        if (line.trim().isEmpty)
+          const SizedBox(height: 9)
+        else
+          _line(line.trim()),
+    ],
   );
 }
