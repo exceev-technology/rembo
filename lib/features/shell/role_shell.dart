@@ -96,7 +96,7 @@ class _RoleShellState extends State<RoleShell>
   );
   static const _chat = _TabSpec(
     ShellTab.chat,
-    'Chat REMBO',
+    'Chat',
     Icons.chat_bubble_outline_rounded,
     Icons.chat_bubble_rounded,
   );
@@ -204,6 +204,9 @@ class _RoleShellState extends State<RoleShell>
                     icon: _TabIcon(t, state, selected: false),
                     selectedIcon: _TabIcon(t, state, selected: true),
                     label: tr(t.label),
+                    tooltip: t.tab == ShellTab.chat
+                        ? tr('Ouvrir le chat REMBO')
+                        : null,
                   ),
               ],
             ),
@@ -222,6 +225,25 @@ class _TabIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (spec.tab == ShellTab.chat) {
+      return Container(
+        key: ValueKey(selected ? 'chat-highlight-selected' : 'chat-highlight'),
+        width: 42,
+        height: 28,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? RemboColors.indigo : RemboColors.surface,
+          borderRadius: BorderRadius.circular(RemboRadius.pill),
+          border: selected ? null : Border.all(color: RemboColors.border),
+        ),
+        child: Icon(
+          selected ? spec.selectedIcon : spec.icon,
+          size: 20,
+          color: selected ? Colors.white : RemboColors.indigo,
+        ),
+      );
+    }
+
     final count = switch (spec.tab) {
       ShellTab.activity => state.unreadCount,
       ShellTab.exceptions => state.toReview.length,
@@ -229,6 +251,7 @@ class _TabIcon extends StatelessWidget {
     };
     final icon = Icon(
       selected ? spec.selectedIcon : spec.icon,
+      size: 22,
       color: selected ? RemboColors.indigo : RemboColors.muted,
     );
     return count == 0

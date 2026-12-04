@@ -7,6 +7,7 @@ import 'package:rembo/core/data/local_backend.dart';
 import 'package:rembo/core/data/local_store.dart';
 import 'package:rembo/core/data/models.dart';
 import 'package:rembo/core/l10n/l10n.dart';
+import 'package:rembo/core/theme/rembo_tokens.dart';
 import 'package:rembo/features/chat/expense_chat_screen.dart';
 
 class _ConnectedDemo extends DemoBackend {
@@ -31,6 +32,18 @@ void main() {
 
     const chatTab = ValueKey('tab-chat');
     expect(find.byKey(chatTab), findsOneWidget);
+    expect(
+      tester.widget<NavigationDestination>(find.byKey(chatTab)).label,
+      'Chat',
+    );
+    final inactiveHighlight = tester.widget<Container>(
+      find.byKey(const ValueKey('chat-highlight')),
+    );
+    expect(
+      (inactiveHighlight.decoration as BoxDecoration).color,
+      RemboColors.surface,
+    );
+
     expect(find.byKey(const ValueKey('rembo-chat-launcher')), findsNothing);
     expect(find.byType(FloatingActionButton), findsNothing);
 
@@ -43,6 +56,14 @@ void main() {
     await tester.tap(find.byKey(chatTab));
     await tester.pumpAndSettle();
     expect(find.byType(ExpenseChatScreen), findsOneWidget);
+    final activeHighlight = tester.widget<Container>(
+      find.byKey(const ValueKey('chat-highlight-selected')),
+    );
+    expect(
+      (activeHighlight.decoration as BoxDecoration).color,
+      RemboColors.indigo,
+    );
+
     expect(
       find.byKey(const ValueKey('rembo-chat-welcome-art')),
       findsOneWidget,
@@ -147,7 +168,7 @@ void main() {
     final chat = find.byKey(const ValueKey('tab-chat'));
 
     expect(find.byType(NavigationDestination), findsNWidgets(5));
-    expect(tester.widget<NavigationDestination>(chat).label, 'محادثة ريمبو');
+    expect(tester.widget<NavigationDestination>(chat).label, 'محادثة');
     expect(Directionality.of(tester.element(chat)), TextDirection.rtl);
     await tester.tap(chat);
     await tester.pumpAndSettle();

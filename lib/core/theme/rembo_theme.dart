@@ -160,7 +160,7 @@ abstract final class RemboTheme {
         height: 72,
         labelTextStyle: WidgetStateProperty.resolveWith(
           (states) => RemboText.caption.copyWith(
-            fontSize: 12,
+            fontSize: 11.5,
             color: states.contains(WidgetState.selected)
                 ? RemboColors.indigo
                 : RemboColors.muted,

@@ -7,7 +7,7 @@ const arabic = <String, String>{
   'Cette conversation est trop longue. Ouvrez une nouvelle conversation pour continuer.':
       'هذه المحادثة طويلة جدًا. افتح محادثة جديدة للمتابعة.',
   'Ouvrir le chat REMBO': 'فتح محادثة ريمبو',
-  'Chat REMBO': 'محادثة ريمبو',
+  'Chat': 'محادثة',
   'Fermer le chat': 'إغلاق المحادثة',
   'Historique des conversations': 'سجل المحادثات',
   'Supprimer la conversation': 'حذف المحادثة',
