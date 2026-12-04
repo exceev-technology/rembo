@@ -81,6 +81,16 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> tapAndWait(String tooltip, Finder result) async {
+      for (
+        var i = 0;
+        i < 40 && find.byTooltip(tooltip).evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
       await tester.tap(find.byTooltip(tooltip));
       for (var i = 0; i < 40 && result.evaluate().isEmpty; i++) {
         await tester.runAsync(
@@ -118,6 +128,30 @@ void main() {
     expect(backend.lastRequest, containsPair('mime', 'audio/mp4'));
     expect(backend.lastRequest, isNot(contains('message')));
     expect(find.text('Taxi pour Atlas, 60 DH'), findsOneWidget);
+    final sentRequest = backend.lastRequest;
+    await tapAndWait(
+      'Enregistrer un vocal',
+      find.byTooltip('Annuler le vocal'),
+    );
+    await tester.pumpWidget(
+      AppScope(
+        state: state,
+        child: const MaterialApp(home: ExpenseChatScreen(active: false)),
+      ),
+    );
+    for (
+      var i = 0;
+      i < 40 && find.byTooltip('Annuler le vocal').evaluate().isNotEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(find.byTooltip('Annuler le vocal'), findsNothing);
+    expect(File(path!).existsSync(), isFalse);
+    expect(backend.lastRequest, same(sentRequest));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });
