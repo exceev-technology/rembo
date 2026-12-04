@@ -26,7 +26,7 @@ class _ChatBackend extends DemoBackend {
       'message': message,
       'reply':
           'Le taxi est prêt à être relu.\n\n'
-          '• Fournisseur : **Taxi**\n• Montant : 60,00 MAD',
+          '• Fournisseur : **Taxi**\n• **Montant** : 60,00 MAD',
       'voice': 'UklGRg==',
       'draft': <String, dynamic>{
         'id': '5d8356bf-45d7-4de9-b4ab-2837baf61f01',
@@ -68,6 +68,7 @@ void main() {
 
       Future<void> send(String message) async {
         await tester.enterText(find.byType(TextField), message);
+        await tester.pump();
         await tester.tap(find.byTooltip('Envoyer'));
         await tester.pumpAndSettle();
       }
@@ -77,6 +78,10 @@ void main() {
       expect(
         find.byKey(const ValueKey('chat-reply-list-row')),
         findsNWidgets(2),
+      );
+      expect(
+        find.text('Montant : 60,00 MAD', findRichText: true),
+        findsOneWidget,
       );
       final sentHistory = backend.lastRequest?['history'] as List;
       expect(sentHistory, hasLength(8));
@@ -107,7 +112,14 @@ void main() {
         findsOneWidget,
       );
       expect(backend.lastRequest?['history'], isNotEmpty);
-      tester.widget<ListView>(find.byType(ListView)).controller!.jumpTo(0);
+      await tester.scrollUntilVisible(
+        find.text('Ce taxi est pour Atlas'),
+        300,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Ce taxi est pour Atlas'), findsOneWidget);
 

@@ -67,7 +67,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
   void _scrollToLatest() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _scroll.hasClients) {
-        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        _scroll.jumpTo(_scroll.position.minScrollExtent);
       }
     });
   }
@@ -298,12 +298,33 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
         ? thread?.turns ?? const []
         : const [];
     final busy = thread?.busy ?? false;
-    final canSend = sameAccount && history.ready && !busy;
+    final ready = sameAccount && history.ready;
+    final canSend = ready && !busy;
     return Scaffold(
       backgroundColor: RemboColors.background,
       appBar: AppBar(
         backgroundColor: RemboColors.card,
-        title: const Text('REMBO', style: RemboText.title),
+        title: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: RemboColors.surface,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.chat_bubble_outline_rounded,
+                color: RemboColors.indigo,
+                size: 18,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text('REMBO', style: RemboText.title),
+          ],
+        ),
+        shape: const Border(bottom: BorderSide(color: RemboColors.border)),
         automaticallyImplyLeading: !widget.panel,
         scrolledUnderElevation: 0,
         actions: [
@@ -368,30 +389,46 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
         child: Column(
           children: [
             Expanded(
-              child: ListView.separated(
-                controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
-                itemCount: turns.isEmpty ? 1 : turns.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 12),
-                itemBuilder: (context, index) {
-                  if (turns.isEmpty) {
-                    return _ChatWelcome(
-                      onPrompt: canSend
-                          ? (prompt) {
-                              _input.text = prompt;
-                              unawaited(_send());
-                            }
-                          : null,
+              child: DecoratedBox(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFFF3F0FF), RemboColors.background],
+                  ),
+                ),
+                child: ListView.separated(
+                  controller: _scroll,
+                  reverse: turns.isNotEmpty,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 14,
+                  ),
+                  itemCount: turns.isEmpty ? 1 : turns.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                  itemBuilder: (context, index) {
+                    if (turns.isEmpty) {
+                      return _ChatWelcome(
+                        onPrompt: canSend
+                            ? (prompt) {
+                                _input.text = prompt;
+                                unawaited(_send());
+                              }
+                            : null,
+                      );
+                    }
+                    final turnIndex = turns.length - 1 - index;
+                    final turn = turns[turnIndex];
+                    final voice = thread?.voices[turnIndex];
+                    return _MessageBubble(
+                      person: turn['author'] == 'person',
+                      body: turn['body']!,
+                      onPlay: voice == null ? null : () => _play(voice),
                     );
-                  }
-                  final turn = turns[index];
-                  final voice = thread?.voices[index];
-                  return _MessageBubble(
-                    person: turn['author'] == 'person',
-                    body: turn['body']!,
-                    onPlay: voice == null ? null : () => _play(voice),
-                  );
-                },
+                  },
+                ),
               ),
             ),
             if (sameAccount && (history.storageFailed || _error != null))
@@ -420,38 +457,92 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
                   label: Text(tr('Vérifier la dépense')),
                 ),
               ),
-            DecoratedBox(
-              decoration: const BoxDecoration(
-                color: RemboColors.card,
-                border: Border(top: BorderSide(color: RemboColors.border)),
+            _ChatComposer(
+              controller: _input,
+              enabled: ready,
+              onAttach: canSend ? () => _send(audio: true) : null,
+              onSend: canSend ? () => _send() : null,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatComposer extends StatelessWidget {
+  const _ChatComposer({
+    required this.controller,
+    required this.enabled,
+    this.onAttach,
+    this.onSend,
+  });
+
+  final TextEditingController controller;
+  final bool enabled;
+  final VoidCallback? onAttach;
+  final VoidCallback? onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    final outline = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(20),
+      borderSide: const BorderSide(color: RemboColors.border),
+    );
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: RemboColors.card,
+        border: Border(top: BorderSide(color: RemboColors.border)),
+      ),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(8, 7, 12, 7),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            IconButton(
+              onPressed: onAttach,
+              tooltip: tr('Joindre un audio'),
+              icon: const Icon(Icons.attach_file_rounded, size: 21),
+              color: RemboColors.muted,
+            ),
+            Expanded(
+              child: TextField(
+                controller: controller,
+                enabled: enabled,
+                style: RemboText.body,
+                maxLines: 3,
+                minLines: 1,
+                decoration: InputDecoration(
+                  hintText: tr('Votre message'),
+                  hintStyle: RemboText.body.copyWith(color: RemboColors.muted),
+                  fillColor: RemboColors.background,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 13,
+                  ),
+                  border: outline,
+                  enabledBorder: outline,
+                  focusedBorder: outline.copyWith(
+                    borderSide: const BorderSide(
+                      color: RemboColors.indigo,
+                      width: 1.4,
+                    ),
+                  ),
+                ),
               ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 10, 14, 10),
-                child: Row(
-                  children: [
-                    IconButton(
-                      onPressed: canSend ? () => _send(audio: true) : null,
-                      tooltip: tr('Joindre un audio'),
-                      icon: const Icon(Icons.attach_file_rounded),
-                    ),
-                    Expanded(
-                      child: TextField(
-                        controller: _input,
-                        enabled: canSend,
-                        maxLines: 3,
-                        minLines: 1,
-                        decoration: InputDecoration(
-                          hintText: tr('Votre message'),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filled(
-                      onPressed: canSend ? () => _send() : null,
-                      tooltip: tr('Envoyer'),
-                      icon: const Icon(Icons.arrow_upward_rounded),
-                    ),
-                  ],
+            ),
+            const SizedBox(width: 8),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) => IconButton.filled(
+                onPressed: value.text.trim().isEmpty ? null : onSend,
+                tooltip: tr('Envoyer'),
+                icon: const Icon(Icons.arrow_upward_rounded, size: 21),
+                style: IconButton.styleFrom(
+                  backgroundColor: RemboColors.indigo,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: RemboColors.surface,
+                  disabledForegroundColor: RemboColors.muted,
                 ),
               ),
             ),
@@ -542,7 +633,7 @@ class _MessageBubble extends StatelessWidget {
         ? AlignmentDirectional.centerEnd
         : AlignmentDirectional.centerStart,
     child: FractionallySizedBox(
-      widthFactor: .88,
+      widthFactor: person ? .82 : .93,
       alignment: person
           ? AlignmentDirectional.centerEnd
           : AlignmentDirectional.centerStart,
@@ -553,6 +644,7 @@ class _MessageBubble extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: person ? RemboColors.indigo : RemboColors.card,
+            boxShadow: person ? null : RemboElevation.card,
             border: person ? null : Border.all(color: RemboColors.border),
             borderRadius: BorderRadiusDirectional.only(
               topStart: const Radius.circular(18),
@@ -630,7 +722,8 @@ class _ReplyContent extends StatelessWidget {
 
     final detail = line.substring(marker.end);
     final colon = detail.indexOf(':');
-    final labeled = colon > 0 && colon <= 32;
+    final labeled =
+        colon > 0 && colon <= 32 && !_bold.hasMatch(detail.substring(0, colon));
     final spans = labeled
         ? [
             TextSpan(

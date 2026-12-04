@@ -189,4 +189,46 @@ void main() {
     expect(find.byKey(const ValueKey('tab-chat')), findsNothing);
     expect(find.byType(ExpenseChatScreen), findsNothing);
   });
+
+  testWidgets('the chat composer stays directly above the Android keyboard', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 760);
+    addTearDown(tester.view.reset);
+    final state = AppState(
+      _ConnectedDemo(),
+      chat: ChatHistory(store: (_) async => MemoryStore()),
+    );
+    addTearDown(state.dispose);
+    await tester.runAsync(() => state.signIn(DemoBackend.marius.email, 'x'));
+    await tester.pumpWidget(RemboApp(state: state));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tab-chat')));
+    await tester.pumpAndSettle();
+
+    final thread = state.chat.active!;
+    for (var i = 0; i < 10; i++) {
+      state.chat.append(
+        thread,
+        message: 'Question $i',
+        reply: 'Réponse $i',
+        draft: null,
+      );
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 275);
+    await tester.pumpAndSettle();
+
+    final bottom = tester.getBottomLeft(find.byType(TextField)).dy;
+    expect(760 - 275 - bottom, inInclusiveRange(0, 24));
+    expect(find.byKey(const ValueKey('tab-chat')), findsNothing);
+    expect(find.text('Réponse 9').hitTestable(), findsOneWidget);
+
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tab-chat')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

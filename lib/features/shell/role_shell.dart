@@ -162,6 +162,9 @@ class _RoleShellState extends State<RoleShell>
         valueListenable: _index,
         builder: (context, index, _) {
           final current = index.clamp(0, _tabs.length - 1);
+          final chatTyping =
+              _tabs[current].tab == ShellTab.chat &&
+              MediaQuery.viewInsetsOf(context).bottom > 0;
           return Scaffold(
             backgroundColor: RemboColors.background,
             body: RemboBackground(
@@ -169,24 +172,30 @@ class _RoleShellState extends State<RoleShell>
                 children: [
                   if (state.isDemo) const _DemoBanner(),
                   Expanded(
-                    child: MediaQuery.removePadding(
-                      context: context,
-                      removeTop: state.isDemo,
-                      child: AnimatedBuilder(
-                        animation: _tabIn,
-                        builder: (context, child) {
-                          final t = Curves.easeOutCubic.transform(_tabIn.value);
-                          return Opacity(
-                            opacity: t,
-                            child: Transform.translate(
-                              offset: Offset(0, 10 * (1 - t)),
-                              child: child,
-                            ),
-                          );
-                        },
-                        child: IndexedStack(
-                          index: current,
-                          children: [for (final t in _tabs) _body(t.tab)],
+                    child: Builder(
+                      // Use the body's MediaQuery after Scaffold consumes
+                      // the keyboard inset; nested tabs share that space.
+                      builder: (bodyContext) => MediaQuery.removePadding(
+                        context: bodyContext,
+                        removeTop: state.isDemo,
+                        child: AnimatedBuilder(
+                          animation: _tabIn,
+                          builder: (context, child) {
+                            final t = Curves.easeOutCubic.transform(
+                              _tabIn.value,
+                            );
+                            return Opacity(
+                              opacity: t,
+                              child: Transform.translate(
+                                offset: Offset(0, 10 * (1 - t)),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: IndexedStack(
+                            index: current,
+                            children: [for (final t in _tabs) _body(t.tab)],
+                          ),
                         ),
                       ),
                     ),
@@ -194,22 +203,24 @@ class _RoleShellState extends State<RoleShell>
                 ],
               ),
             ),
-            bottomNavigationBar: NavigationBar(
-              selectedIndex: current,
-              onDestinationSelected: (i) => _index.value = i,
-              destinations: [
-                for (final t in _tabs)
-                  NavigationDestination(
-                    key: ValueKey('tab-${t.tab.name}'),
-                    icon: _TabIcon(t, state, selected: false),
-                    selectedIcon: _TabIcon(t, state, selected: true),
-                    label: tr(t.label),
-                    tooltip: t.tab == ShellTab.chat
-                        ? tr('Ouvrir le chat REMBO')
-                        : null,
+            bottomNavigationBar: chatTyping
+                ? null
+                : NavigationBar(
+                    selectedIndex: current,
+                    onDestinationSelected: (i) => _index.value = i,
+                    destinations: [
+                      for (final t in _tabs)
+                        NavigationDestination(
+                          key: ValueKey('tab-${t.tab.name}'),
+                          icon: _TabIcon(t, state, selected: false),
+                          selectedIcon: _TabIcon(t, state, selected: true),
+                          label: tr(t.label),
+                          tooltip: t.tab == ShellTab.chat
+                              ? tr('Ouvrir le chat REMBO')
+                              : null,
+                        ),
+                    ],
                   ),
-              ],
-            ),
           );
         },
       ),

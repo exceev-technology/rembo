@@ -63,6 +63,7 @@ void main() {
 
       Future<void> send(String input) async {
         await tester.enterText(find.byType(TextField), input);
+        await tester.pump();
         await tester.tap(find.byTooltip('Envoyer'));
         await tester.pumpAndSettle();
       }
