@@ -417,12 +417,12 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS);
     return Scaffold(
-      backgroundColor: RemboColors.background,
+      backgroundColor: RemboColors.card,
       appBar: AppBar(
         backgroundColor: RemboColors.card,
         title: const RemboLogo(
           key: ValueKey('chat-brand-mark'),
-          size: 36,
+          size: 31,
           showWordmark: false,
         ),
         shape: const Border(bottom: BorderSide(color: RemboColors.border)),
@@ -473,7 +473,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
           ),
           IconButton(
             tooltip: tr('Nouvelle conversation'),
-            icon: const Icon(Icons.edit_square, size: 22),
+            icon: const Icon(Icons.add_comment_outlined, size: 22),
             onPressed: !ready || voiceInProgress || turns.isEmpty
                 ? null
                 : () => _switchThread(history.start),
@@ -496,7 +496,7 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Color(0xFFF3F0FF), RemboColors.background],
+                    colors: [RemboColors.card, RemboColors.background],
                   ),
                 ),
                 child: ListView.separated(
@@ -505,11 +505,11 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 14,
+                    horizontal: 16,
+                    vertical: 18,
                   ),
                   itemCount: turns.isEmpty ? 1 : turns.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                  separatorBuilder: (_, _) => const SizedBox(height: 16),
                   itemBuilder: (context, index) {
                     if (turns.isEmpty) {
                       return _ChatWelcome(
@@ -548,14 +548,15 @@ class _ExpenseChatScreenState extends State<ExpenseChatScreen> {
             if (sameAccount && thread?.draft != null && state.canDeclare)
               Container(
                 width: double.infinity,
-                margin: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
                 decoration: BoxDecoration(
                   color: RemboColors.surface,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: RemboColors.border),
                 ),
                 child: TextButton.icon(
                   onPressed: busy ? null : () => _review(state),
-                  icon: const Icon(Icons.edit_note_rounded),
+                  icon: const Icon(Icons.receipt_long_outlined, size: 19),
                   label: Text(tr('Vérifier la dépense')),
                 ),
               ),
@@ -602,7 +603,7 @@ class _ChatComposer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final outline = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(18),
       borderSide: const BorderSide(color: RemboColors.border),
     );
     return DecoratedBox(
@@ -611,12 +612,17 @@ class _ChatComposer extends StatelessWidget {
         border: Border(top: BorderSide(color: RemboColors.border)),
       ),
       child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(8, 7, 12, 7),
+        padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 14, 8),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             if (showMicrophone)
-              IconButton(
+              IconButton.filledTonal(
+                style: IconButton.styleFrom(
+                  backgroundColor: recording
+                      ? RemboColors.dangerTint
+                      : RemboColors.surface,
+                ),
                 onPressed: recording ? onCancelRecording : onRecord,
                 tooltip: tr(
                   recording ? 'Annuler le vocal' : 'Enregistrer un vocal',
@@ -631,6 +637,7 @@ class _ChatComposer extends StatelessWidget {
                     ? Theme.of(context).colorScheme.error
                     : RemboColors.indigo,
               ),
+            if (showMicrophone) const SizedBox(width: 6),
             Expanded(
               child: recording
                   ? Padding(
@@ -652,6 +659,7 @@ class _ChatComposer extends StatelessWidget {
                       maxLines: 3,
                       minLines: 1,
                       decoration: InputDecoration(
+                        filled: true,
                         hintText: tr('Votre message'),
                         hintStyle: RemboText.body.copyWith(
                           color: RemboColors.muted,
@@ -701,61 +709,86 @@ class _ChatWelcome extends StatelessWidget {
   final ValueChanged<String>? onPrompt;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 12),
-    child: Column(
-      children: [
-        Image.asset(
-          'assets/images/art_chat_welcome.webp',
-          key: const ValueKey('rembo-chat-welcome-art'),
-          height: 154,
-          width: 200,
-          fit: BoxFit.contain,
-          excludeFromSemantics: true,
-        ),
-        const SizedBox(height: 14),
-        Text(
-          tr('Comment puis-je vous aider ?'),
-          style: RemboText.title,
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 6),
-        Text(
-          tr(
-            'Décrivez une dépense ou posez une question sur vos remboursements.',
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
+            colors: [RemboColors.surface, Color(0xFFF6F2FF)],
           ),
-          style: RemboText.body,
-          textAlign: TextAlign.center,
+          border: Border.all(color: RemboColors.border),
+          borderRadius: BorderRadius.circular(26),
         ),
-        const SizedBox(height: 12),
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final (label, prompt, icon) in [
-              (
-                tr('Délai de déclaration'),
-                tr('Quel est le délai de déclaration ?'),
-                Icons.calendar_today_outlined,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+          child: Column(
+            children: [
+              Image.asset(
+                'assets/images/art_chat_welcome.webp',
+                key: const ValueKey('rembo-chat-welcome-art'),
+                height: 130,
+                width: 200,
+                fit: BoxFit.contain,
+                excludeFromSemantics: true,
               ),
-              (
-                tr('Mes dépenses'),
-                tr('Où en sont mes dépenses ?'),
-                Icons.layers_outlined,
+              const SizedBox(height: 6),
+              Text(
+                tr('Comment puis-je vous aider ?'),
+                style: RemboText.display.copyWith(fontSize: 26),
+                textAlign: TextAlign.center,
               ),
-            ])
-              ActionChip(
-                avatar: Icon(icon, size: 17, color: RemboColors.indigo),
-                side: BorderSide.none,
-                backgroundColor: RemboColors.surface,
-                label: Text(label, style: RemboText.caption),
-                onPressed: onPrompt == null ? null : () => onPrompt!(prompt),
+              const SizedBox(height: 8),
+              Text(
+                tr(
+                  'Décrivez une dépense ou posez une question sur vos remboursements.',
+                ),
+                style: RemboText.body.copyWith(color: RemboColors.muted),
+                textAlign: TextAlign.center,
               ),
-          ],
+            ],
+          ),
         ),
-      ],
-    ),
+      ),
+      const SizedBox(height: 14),
+      for (final (label, prompt, icon) in [
+        (
+          tr('Délai de déclaration'),
+          tr('Quel est le délai de déclaration ?'),
+          Icons.calendar_today_outlined,
+        ),
+        (
+          tr('Mes dépenses'),
+          tr('Où en sont mes dépenses ?'),
+          Icons.receipt_long_outlined,
+        ),
+      ])
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              backgroundColor: RemboColors.card,
+              foregroundColor: RemboColors.indigo,
+              side: const BorderSide(color: RemboColors.border),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+            onPressed: onPrompt == null ? null : () => onPrompt!(prompt),
+            child: Row(
+              children: [
+                Icon(icon, size: 19),
+                const SizedBox(width: 12),
+                Expanded(child: Text(label, style: RemboText.subtitle)),
+                const Icon(Icons.chevron_right_rounded, size: 20),
+              ],
+            ),
+          ),
+        ),
+    ],
   );
 }
 
@@ -771,33 +804,28 @@ class _MessageBubble extends StatelessWidget {
   final VoidCallback? onPlay;
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: person
+  Widget build(BuildContext context) {
+    final alignment = person
         ? AlignmentDirectional.centerEnd
-        : AlignmentDirectional.centerStart,
-    child: FractionallySizedBox(
-      widthFactor: person ? .82 : .93,
-      alignment: person
-          ? AlignmentDirectional.centerEnd
-          : AlignmentDirectional.centerStart,
+        : AlignmentDirectional.centerStart;
+    return FractionallySizedBox(
+      widthFactor: person ? .82 : 1,
+      alignment: alignment,
       child: Align(
-        alignment: person
-            ? AlignmentDirectional.centerEnd
-            : AlignmentDirectional.centerStart,
+        alignment: alignment,
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: person ? RemboColors.indigo : RemboColors.card,
-            boxShadow: person ? null : RemboElevation.card,
             border: person ? null : Border.all(color: RemboColors.border),
             borderRadius: BorderRadiusDirectional.only(
-              topStart: const Radius.circular(18),
-              topEnd: const Radius.circular(18),
-              bottomStart: Radius.circular(person ? 18 : 5),
-              bottomEnd: Radius.circular(person ? 5 : 18),
+              topStart: const Radius.circular(20),
+              topEnd: const Radius.circular(20),
+              bottomStart: Radius.circular(person ? 20 : 6),
+              bottomEnd: Radius.circular(person ? 6 : 20),
             ),
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+            padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 15),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
@@ -807,21 +835,51 @@ class _MessageBubble extends StatelessWidget {
                     body,
                     style: RemboText.body.copyWith(color: Colors.white),
                   )
-                else
-                  _ReplyContent(body),
-                if (onPlay != null)
-                  TextButton.icon(
-                    onPressed: onPlay,
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: Text(tr('Écouter la réponse')),
+                else ...[
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ExcludeSemantics(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: RemboColors.surface,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.all(6),
+                            child: RemboLogo(size: 15, showWordmark: false),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text('Rembo', style: RemboText.subtitle),
+                    ],
                   ),
+                  const SizedBox(height: 10),
+                  _ReplyContent(body),
+                ],
+                if (onPlay != null) ...[
+                  const SizedBox(height: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: onPlay,
+                    icon: const Icon(
+                      Icons.play_circle_outline_rounded,
+                      size: 20,
+                    ),
+                    label: Text(tr('Écouter la réponse')),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: RemboColors.surface,
+                      foregroundColor: RemboColors.night,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Renders the small set of formatting REMBO and the model use in replies.
